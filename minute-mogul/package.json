@@ -15,7 +15,8 @@
   "dependencies": {
     "dotenv": "^17.2.2",
     "express": "^4.19.2",
-    "socket.io": "^4.7.5"
+    "socket.io": "^4.7.5",
+    "three": "^0.160.0"
   },
   "devDependencies": {
     "webpack": "^5.89.0",

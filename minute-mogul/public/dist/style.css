@@ -371,6 +371,45 @@ body {
 	border: 1px solid var(--card-bg);
 }
 
+/* 3D Canvas Container */
+.game-board-container-3d {
+	position: relative;
+	width: 700px;
+	height: 700px;
+	min-width: 300px; /* Ensure minimum width on mobile */
+	background: var(--secondary-bg);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-xl);
+	border: 1px solid var(--card-bg);
+	overflow: hidden;
+}
+
+.game-board-container-3d canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border-radius: var(--radius-xl);
+	cursor: grab;
+}
+
+.game-board-container-3d canvas:active {
+	cursor: grabbing;
+}
+
+/* Add a subtle inner glow effect */
+.game-board-container-3d::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 2px;
+	background: linear-gradient(90deg, var(--accent-blue), var(--accent-purple), var(--accent-green));
+	border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+	z-index: 10;
+	pointer-events: none;
+}
+
 #game-grid {
 	display: grid;
 	grid-template-columns: repeat(var(--grid-size), 1fr);
@@ -2288,6 +2327,13 @@ body {
 
 	.game-board-section {
 		align-self: center; /* Center the game board */
+		width: 100%; /* Take full width on smaller screens */
+	}
+	
+	.game-board-container-3d {
+		width: 100%;
+		max-width: 700px;
+		height: 600px;
 	}
 
 	.game-sidebar {
@@ -2426,10 +2472,22 @@ body {
 		--grid-dimension: 400px;
 		--tile-gap: 1px;
 	}
-
+	
 	#app {
 		padding: 8px;
 		gap: 15px;
+	}
+	
+	.game-board-section {
+		width: 100%;
+		max-width: 100%;
+	}
+	
+	.game-board-container-3d {
+		width: 100%;
+		max-width: 100%;
+		height: 500px;
+		min-width: 100%;
 	}
 
 	.game-header {
@@ -2530,9 +2588,21 @@ body {
 		--grid-dimension: 440px; /* Larger grid for better touch targets */
 		--tile-gap: 2px;
 	}
-
+	
 	.game-title {
 		font-size: 1.25rem !important;
+	}
+	
+	.game-board-section {
+		width: 100%;
+		max-width: 100%;
+	}
+	
+	.game-board-container-3d {
+		width: 100%;
+		max-width: 100%;
+		height: 450px;
+		min-width: 100%;
 	}
 
 	.title-icon {

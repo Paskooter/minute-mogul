@@ -10,7 +10,11 @@ module.exports = (env, argv) => {
     output: {
       filename: isProduction ? 'client.min.js' : 'client.dev.js',
       path: path.resolve(__dirname, 'public', 'dist'),
-      clean: true
+      clean: true,
+      module: true
+    },
+    experiments: {
+      outputModule: true
     },
     mode: isProduction ? 'production' : 'development',
     devtool: isProduction ? false : 'source-map',

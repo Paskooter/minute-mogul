@@ -1,5 +1,7 @@
 /* global io */
 
+import MinuteMogul3DRenderer from './renderer3D.js';
+
 const socket = io();
 
 // Audio System for UI Sound Effects
@@ -302,6 +304,9 @@ let lastMouseY = 0;
 let lastToastAtSeen = 0;
 let tooltipUpdateTimer = null;
 let tooltipInputsActive = false;
+
+// 3D Renderer instance
+let renderer3D = null;
 
 // Tutorial system
 let tutorialActive = false;
@@ -1488,237 +1493,90 @@ function render(state) {
 		}
 	}
 
-	const grid = document.getElementById('game-grid');
-	grid.innerHTML = '';
-
-	// Global handlers to hide tooltip when not over grid or to dismiss sticky on outside click
-	if (!tooltipHandlersSetup) {
-		tooltipHandlersSetup = true;
-		document.addEventListener('click', (ev) => {
-			const tooltip = document.getElementById('tile-tooltip');
-			const insideTooltip = tooltip && tooltip.contains(ev.target);
-			const insideTile = ev.target && ev.target.classList && ev.target.classList.contains('tile');
-			if (!insideTooltip && !insideTile) {
-				stickyTileId = null;
-				hoverTileId = null;
-				hideTooltipIfNotSticky();
-			}
-		});
-		document.addEventListener('mousemove', (ev) => {
-			if (stickyTileId) return;
-			const gridEl = document.getElementById('game-grid');
-			if (!gridEl) return;
-			const rect = gridEl.getBoundingClientRect();
-			const overGrid = ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
-			if (!overGrid) {
-				hoverTileId = null;
-				hideTooltipIfNotSticky();
-			} else if (hoverTileId) {
-				// Update tooltip position smoothly when over grid
-				lastMouseX = ev.clientX;
-				lastMouseY = ev.clientY;
-				updateTooltipPosition(ev.clientX, ev.clientY);
-			}
-		});
-	}
-
-	// Hide tooltip when pointer leaves the grid entirely (only when not sticky)
-	if (!gridHandlersSetup) {
-		gridHandlersSetup = true;
-		grid.addEventListener('mouseleave', () => {
-			if (!stickyTileId) hideTooltipIfNotSticky();
-		});
-	}
-
-	for (let r = 0; r < state.grid.length; r += 1) {
-		for (let c = 0; c < state.grid[r].length; c += 1) {
-			const tile = state.grid[r][c];
-			const div = document.createElement('div');
-			const bonusClasses = [
-				tile.bonusAdjacency ? 'bonus-adj' : '',
-				tile.bonusRow ? 'bonus-row' : '',
-				tile.bonusCol ? 'bonus-col' : '',
-				tile.bonusBlock ? 'bonus-block' : '',
-			].filter(Boolean).join(' ');
-			let hotspotClass = '';
-			if (state.currentEvent && state.currentEvent.type === 'hotspot') {
-				const { hotRow, hotCol } = state.currentEvent.params || {};
-				if (typeof hotRow === 'number' && typeof hotCol === 'number') {
-					if (r >= hotRow && r <= hotRow + 1 && c >= hotCol && c <= hotCol + 1) hotspotClass = 'hotspot';
-				}
-			}
+	// Initialize 3D renderer if not already done
+	if (!renderer3D) {
+		const container = document.getElementById('game-container-3d');
+		if (container) {
+			renderer3D = new MinuteMogul3DRenderer(container);
 			
-			// Add heatmap classes based on property value trends
-			let heatmapClass = '';
-			if (state.heatmap && state.heatmap[r] && state.heatmap[r][c]) {
-				const heatTile = state.heatmap[r][c];
-				if (heatTile.trend === 'rising') heatmapClass = 'heatmap-rising';
-				else if (heatTile.trend === 'falling') heatmapClass = 'heatmap-falling';
-			}
-			
-			div.className = `tile ${tile.type} ${tile.ownerId === 'natural' ? 'natural' : ''} ${tile.closed ? 'closed' : ''} ${bonusClasses} ${hotspotClass} ${heatmapClass}`.trim();
-			div.dataset.id = tile.id;
-			div.dataset.type = tile.type;
-			div.style.background = getOwnerColor(state, tile.ownerId);
-
-			// Helper function to add click handler to tile elements
-			const addTileElementClickHandler = (element) => {
-				element.addEventListener('click', (ev) => {
-					ev.stopPropagation(); // Prevent event bubbling
-					// Trigger the same behavior as clicking the tile
-					if (stickyTileId === tile.id) {
-						stickyTileId = null;
-						hideTooltipIfNotSticky();
-					} else {
-						stickyTileId = tile.id;
-						hoverTileId = null; // switching to sticky
-						// Move tooltip to new cursor position when switching selection
-						showTileTooltip(state, tile, ev.clientX, ev.clientY, true, true);
-					}
-				});
-			};
-
-			// Level badge for homes, stores, and apartments
-            if (tile.type === 'home' || tile.type === 'store' || tile.type === 'workplace' || tile.type === 'apartment') {
-				const badge = document.createElement('div');
-				badge.className = 'level-badge';
-				badge.textContent = `L${tile.level || 0}`;
-				addTileElementClickHandler(badge);
-				div.appendChild(badge);
-			}
-
-			// Building type icon in top right
-			if (tile.type === 'home' || tile.type === 'store' || tile.type === 'workplace' || tile.type === 'apartment' || tile.type.startsWith('city_hall')) {
-				const typeIcon = document.createElement('div');
-				typeIcon.className = 'building-type-icon';
+			// Set up callbacks for tile interaction
+			renderer3D.onTileClick = (tileData, event) => {
+				if (gameEnded) return;
 				
-				if (tile.type === 'home') {
-					typeIcon.innerHTML = '🏠';
-					typeIcon.title = 'Home';
-				} else if (tile.type === 'store') {
-					typeIcon.innerHTML = '🏪';
-					typeIcon.title = 'Store';
-				} else if (tile.type === 'workplace') {
-					typeIcon.innerHTML = '🏢';
-					typeIcon.title = 'Workplace';
-				} else if (tile.type === 'apartment') {
-					typeIcon.innerHTML = '🏘️';
-					typeIcon.title = 'Apartment Complex';
-				} else if (tile.type === 'city_hall_construction') {
-					typeIcon.innerHTML = '🏗️';
-					typeIcon.title = 'City Hall Under Construction';
-				} else if (tile.type.startsWith('city_hall_tier_')) {
-					const tier = tile.type.split('_')[3];
-					if (tier === '5') {
-						typeIcon.innerHTML = '🏛️';
-						typeIcon.title = 'City Hall (Completed)';
-					} else {
-						typeIcon.innerHTML = '🏢';
-						typeIcon.title = `City Hall (Tier ${tier})`;
-					}
-				}
+				// Use currentState (not state parameter) to get fresh data
+				if (!currentState || !currentState.grid) return;
+				const tile = currentState.grid[tileData.row][tileData.col];
 				
-				addTileElementClickHandler(typeIcon);
-				div.appendChild(typeIcon);
-			}
-
-			// Status indicators
-			const statusContainer = document.createElement('div');
-			statusContainer.className = 'tile-status-container';
-			
-			// For sale indicator
-			if (tile.isListed) {
-				const forSaleIcon = document.createElement('div');
-				forSaleIcon.className = 'status-icon for-sale';
-				forSaleIcon.title = `For Sale - $${tile.askingPrice}`;
-				forSaleIcon.innerHTML = '💰';
-				addTileElementClickHandler(forSaleIcon);
-				statusContainer.appendChild(forSaleIcon);
-			}
-			
-			// Occupied indicator for homes
-			if (tile.type === 'home' && tile.occupiedBy) {
-				const occupiedIcon = document.createElement('div');
-				occupiedIcon.className = 'status-icon occupied';
-				occupiedIcon.title = 'Occupied';
-				occupiedIcon.innerHTML = '👤';
-				addTileElementClickHandler(occupiedIcon);
-				statusContainer.appendChild(occupiedIcon);
-			}
-			
-			// Vacant indicator for homes
-			if (tile.type === 'home' && !tile.occupiedBy && tile.ownerId && tile.ownerId !== 'natural') {
-				const vacantIcon = document.createElement('div');
-				vacantIcon.className = 'status-icon vacant';
-				vacantIcon.title = 'Vacant';
-				vacantIcon.innerHTML = '🏠';
-				addTileElementClickHandler(vacantIcon);
-				statusContainer.appendChild(vacantIcon);
-			}
-			
-			// Closed store indicator
-			if (tile.type === 'store' && tile.closed) {
-				const closedIcon = document.createElement('div');
-				closedIcon.className = 'status-icon closed';
-				closedIcon.title = 'Store Closed';
-				closedIcon.innerHTML = '🚫';
-				addTileElementClickHandler(closedIcon);
-				statusContainer.appendChild(closedIcon);
-			}
-			
-			// City-owned indicator
-			if (tile.ownerId === 'natural') {
-				const cityIcon = document.createElement('div');
-				cityIcon.className = 'status-icon city-owned';
-				cityIcon.title = 'City Owned';
-				cityIcon.innerHTML = '🏛️';
-				addTileElementClickHandler(cityIcon);
-				statusContainer.appendChild(cityIcon);
-			}
-			
-			
-			// Add status container to tile if it has any indicators
-			if (statusContainer.children.length > 0) {
-				div.appendChild(statusContainer);
-			}
-
-			// Only add event listeners if game hasn't ended
-			if (!gameEnded) {
-				div.addEventListener('mousemove', (ev) => {
-					if (stickyTileId) return; // don't move tooltip when sticky
-					lastMouseX = ev.clientX;
-					lastMouseY = ev.clientY;
-					
-					// If tooltip is already showing for this tile, just update position smoothly
-					if (hoverTileId === tile.id) {
-						updateTooltipPosition(ev.clientX, ev.clientY);
-					} else {
-						// Show tooltip for new tile
-						hoverTileId = tile.id;
-						showTileTooltip(state, tile, ev.clientX, ev.clientY, false);
-					}
-				});
-				div.addEventListener('mouseleave', () => {
-					if (stickyTileId) return;
-					hoverTileId = null;
+				// Handle sticky tooltip logic
+				if (stickyTileId === tile.id) {
+					stickyTileId = null;
 					hideTooltipIfNotSticky();
-				});
-				div.addEventListener('click', (ev) => {
-					if (stickyTileId === tile.id) {
+				} else {
+					stickyTileId = tile.id;
+					hoverTileId = null;
+					showTileTooltip(currentState, tile, event.clientX || 0, event.clientY || 0, true, true);
+				}
+			};
+			
+			renderer3D.onTileHover = (tileData) => {
+				if (gameEnded || stickyTileId) return;
+				
+				// Use currentState (not state parameter) to get fresh data
+				if (!currentState || !currentState.grid) return;
+				const tile = currentState.grid[tileData.row][tileData.col];
+				
+				if (hoverTileId !== tile.id) {
+					hoverTileId = tile.id;
+					showTileTooltip(currentState, tile, lastMouseX, lastMouseY, false);
+				}
+			};
+			
+			// Add global click handler to hide tooltips when clicking outside
+			if (!tooltipHandlersSetup) {
+				tooltipHandlersSetup = true;
+				document.addEventListener('click', (ev) => {
+					const tooltip = document.getElementById('tile-tooltip');
+					if (!tooltip) return;
+					
+					const insideTooltip = tooltip.contains(ev.target);
+					const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
+					
+					// Hide tooltip if clicking outside both tooltip and canvas
+					if (!insideTooltip && !insideCanvas) {
 						stickyTileId = null;
+						hoverTileId = null;
 						hideTooltipIfNotSticky();
-					} else {
-						stickyTileId = tile.id;
-						hoverTileId = null; // switching to sticky
-						// Move tooltip to new cursor position when switching selection
-						showTileTooltip(state, tile, ev.clientX, ev.clientY, true, true);
 					}
 				});
 			}
-
-			grid.appendChild(div);
 		}
 	}
+
+	// Render the grid using 3D renderer
+	if (renderer3D) {
+		renderer3D.renderGrid(state, getOwnerColor);
+	}
+	
+	// Refresh sticky tooltip if one is showing (after state update)
+	if (stickyTileId) {
+		// Find the tile by ID in the updated state
+		let foundTile = null;
+		for (let r = 0; r < state.grid.length; r++) {
+			for (let c = 0; c < state.grid[r].length; c++) {
+				if (state.grid[r][c].id === stickyTileId) {
+					foundTile = state.grid[r][c];
+					break;
+				}
+			}
+			if (foundTile) break;
+		}
+		
+		// If tile still exists, refresh the tooltip with updated data
+		if (foundTile) {
+			showTileTooltip(state, foundTile, lastMouseX, lastMouseY, true, false);
+		}
+	}
+
 }
 
 // Setup display name functionality

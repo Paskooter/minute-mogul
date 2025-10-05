@@ -51,34 +51,8 @@
 		<div id="event-banner" aria-live="polite"></div>
 		<main class="game-main">
 			<section class="game-board-section">
-				<div id="game-container" class="game-board-container">
-					<div id="game-board">
-						<div class="grid-labels column-labels">
-							<div class="grid-label">A</div>
-							<div class="grid-label">B</div>
-							<div class="grid-label">C</div>
-							<div class="grid-label">D</div>
-							<div class="grid-label">E</div>
-							<div class="grid-label">F</div>
-							<div class="grid-label">G</div>
-							<div class="grid-label">H</div>
-							<div class="grid-label">I</div>
-							<div class="grid-label">J</div>
-						</div>
-						<div class="grid-labels row-labels">
-							<div class="grid-label">1</div>
-							<div class="grid-label">2</div>
-							<div class="grid-label">3</div>
-							<div class="grid-label">4</div>
-							<div class="grid-label">5</div>
-							<div class="grid-label">6</div>
-							<div class="grid-label">7</div>
-							<div class="grid-label">8</div>
-							<div class="grid-label">9</div>
-							<div class="grid-label">10</div>
-						</div>
-						<div id="game-grid" aria-label="game grid" role="grid"></div>
-					</div>
+				<div id="game-container-3d" class="game-board-container-3d">
+					<!-- 3D Canvas will be inserted here -->
 				</div>
 				<div id="tile-inspector" class="tile-inspector-panel" style="display: none;">
 					<div class="inspector-header">
@@ -418,7 +392,7 @@
 	</div>
 
 	<script src="/socket.io/socket.io.js"></script>
-	<script src="/client.js"></script>
+	<script type="module" src="/client.js"></script>
 	<div id="toasts" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

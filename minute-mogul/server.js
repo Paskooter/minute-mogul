@@ -375,7 +375,7 @@ app.post('/api/create-tutorial-room', (req, res) => {
 app.get('/join/:roomId', (req, res) => {
     const { roomId } = req.params;
     const room = rooms[roomId];
-    
+
     if (!room) {
         return res.redirect('/?error=Room not found');
     }
@@ -387,8 +387,8 @@ app.get('/join/:roomId', (req, res) => {
     if (room.gameStarted && !room.allowMidGameJoins) {
         return res.redirect('/?error=Game already started');
     }
-    
-    // Serve the main game file
+
+    // Serve the main game file - let socket authentication handle room capacity for existing players
     res.sendFile(path.join(__dirname, 'public', 'dist', 'index.html'));
 });
 
@@ -709,12 +709,7 @@ io.on('connection', (socket) => {
                 return;
             }
             
-            // Check if all player slots are taken (permanent slots, even if disconnected)
-            if (Object.keys(room.playerSlots).length >= room.maxPlayers) {
-                console.log(`[Join Room] Room ${roomId} is full (all slots taken)`);
-                socket.emit('actionError', { code: 'ROOM_FULL', message: 'Room is full' });
-                return;
-            }
+            // Room capacity will be checked during identification for existing players
             
             // For game URLs, allow joining started games
             if (!allowGameJoin) {
