@@ -1,0 +1,1 @@
+npm run build && "C:\Program Files (x86)\WinSCP\WinSCP.com" /script="C:\Users\super\Documents\monopoly\minute-mogul\push.txt"

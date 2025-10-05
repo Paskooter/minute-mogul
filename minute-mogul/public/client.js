@@ -1,0 +1,3990 @@
+/* global io */
+
+const socket = io();
+
+// Audio System for UI Sound Effects
+class AudioManager {
+    constructor() {
+        this.sounds = {};
+        this.audioContext = null;
+        this.masterVolume = 0.3;
+        this.isEnabled = true;
+        this.loadSounds();
+    }
+
+    async loadSounds() {
+        const soundFiles = [
+            'click1.ogg', 'click2.ogg', 'click3.ogg', 'click4.ogg', 'click5.ogg',
+            'rollover1.ogg', 'rollover2.ogg', 'rollover3.ogg', 'rollover4.ogg', 'rollover5.ogg', 'rollover6.ogg',
+            'switch1.ogg', 'switch2.ogg', 'switch3.ogg', 'switch4.ogg', 'switch5.ogg',
+            'mouseclick1.ogg', 'mouserelease1.ogg'
+        ];
+
+        for (const sound of soundFiles) {
+            try {
+                const audio = new Audio(`/audio/${sound}`);
+                audio.volume = this.masterVolume;
+                audio.preload = 'auto';
+                this.sounds[sound] = audio;
+            } catch (error) {
+                console.warn(`Failed to load sound: ${sound}`, error);
+            }
+        }
+    }
+
+    play(soundName, volume = 1.0) {
+        if (!this.isEnabled) return;
+
+        const sound = this.sounds[soundName];
+        if (sound) {
+            // Create a new audio instance to allow overlapping sounds
+            const audioClone = sound.cloneNode();
+            audioClone.volume = Math.min(this.masterVolume * volume, 1.0);
+            audioClone.play().catch(error => {
+                console.warn(`Failed to play sound: ${soundName}`, error);
+            });
+        }
+    }
+
+    playRandom(soundsArray, volume = 1.0) {
+        if (!this.isEnabled || soundsArray.length === 0) return;
+
+        const randomSound = soundsArray[Math.floor(Math.random() * soundsArray.length)];
+        this.play(randomSound, volume);
+    }
+
+    playSound(sfxType, number, volume = 1.0) {
+        if (!this.isEnabled) return;
+
+        const soundName = `${sfxType}${number}.ogg`;
+        this.play(soundName, volume);
+    }
+
+    setMasterVolume(volume) {
+        this.masterVolume = Math.max(0, Math.min(1, volume));
+        Object.values(this.sounds).forEach(sound => {
+            sound.volume = this.masterVolume;
+        });
+    }
+
+    toggle() {
+        this.isEnabled = !this.isEnabled;
+        return this.isEnabled;
+    }
+}
+
+// Initialize audio manager
+const audioManager = new AudioManager();
+
+// Helper function to add sound effects to buttons
+function addButtonSounds(button, clickSound = 'click', clickNumber = 1, rolloverSound = 'rollover', rolloverNumber = 1) {
+    button.addEventListener('click', () => {
+        audioManager.playSound(clickSound, clickNumber);
+    });
+    button.addEventListener('mouseover', () => {
+        audioManager.playSound(rolloverSound, rolloverNumber, 0.2);
+    });
+}
+
+// Network latency measurement
+function measureLatency() {
+    const startTime = Date.now();
+    socket.emit('ping', { clientTime: startTime });
+}
+
+function updateLatencyStats(latency) {
+    latencySamples.push(latency);
+    if (latencySamples.length > 10) {
+        latencySamples.shift(); // Keep only last 10 samples
+    }
+    // Use median of recent samples for more stable estimate
+    const sorted = [...latencySamples].sort((a, b) => a - b);
+    networkLatency = sorted[Math.floor(sorted.length / 2)];
+}
+
+// Listen for pong responses to measure latency
+socket.on('pong', (data) => {
+    const now = Date.now();
+    const latency = now - data.clientTime;
+    updateLatencyStats(latency);
+
+    // Update server time offset
+    const serverTime = data.serverTime || now;
+    timeOffset = serverTime - now + (latency / 2); // Account for half the round trip
+    lastServerTime = serverTime;
+});
+
+// Start periodic latency measurements
+setInterval(measureLatency, 5000); // Measure every 5 seconds
+
+// Time drift correction - adjust time offset based on server responses
+function adjustTimeDrift() {
+    if (latencySamples.length >= 3) {
+        // Calculate average latency
+        const avgLatency = latencySamples.reduce((sum, lat) => sum + lat, 0) / latencySamples.length;
+
+        // If we have consistent latency measurements, we can detect clock drift
+        // For now, we'll use a simple approach: gradually adjust timeOffset
+        // if it seems consistently off by more than our average latency
+        const driftThreshold = avgLatency * 2;
+
+        // This is a simplified drift correction - in production you might want
+        // more sophisticated algorithms like NTP-style synchronization
+        if (Math.abs(timeOffset) > driftThreshold && lastServerTime > 0) {
+            // Gradually adjust the time offset to prevent jarring corrections
+            const adjustmentFactor = 0.1; // Adjust by 10% of the difference
+            timeOffset = timeOffset * (1 - adjustmentFactor);
+        }
+    }
+}
+
+// Run drift correction every 30 seconds
+setInterval(adjustTimeDrift, 30000);
+
+// Debug System - Only active when server has DEBUG=TRUE
+const DEBUG = {
+    enabled: false,
+    
+    // Initialize debug system
+    init() {
+        // Check if debug mode is enabled by sending a test command
+        socket.emit('debug_getInfo');
+        
+        // Listen for debug responses
+        socket.on('debugResponse', (response) => {
+            if (response.success) {
+                this.enabled = true;
+                console.log(`🐛 [DEBUG] ${response.message}`);
+                if (response.data) {
+                    console.table(response.data);
+                }
+            } else {
+                console.error(`❌ [DEBUG] ${response.message}`);
+            }
+        });
+        
+        // Only setup debug commands if we get a successful response
+        setTimeout(() => {
+            if (this.enabled) {
+                this.setupCommands();
+                console.log(`
+🐛 DEBUG MODE ENABLED 🐛
+Available commands:
+- debug.money(amount)          Add money to your account
+- debug.setMoney(amount)       Set your money to exact amount  
+- debug.advanceDay()           Force advance to next day
+- debug.addCivic(amount)       Add civic standing
+- debug.info()                 Show game state info
+- debug.spawnCitizens(count)   Spawn new citizens
+- debug.help()                 Show this help message
+                `);
+            }
+        }, 100);
+    },
+    
+    // Setup debug commands on window object
+    setupCommands() {
+        window.debug = {
+            money: (amount = 1000) => {
+                socket.emit('debug_addMoney', { amount: parseInt(amount) });
+                console.log(`💰 Adding $${parseInt(amount).toLocaleString()} to your account...`);
+            },
+            
+            setMoney: (amount = 10000) => {
+                socket.emit('debug_setMoney', { amount: parseInt(amount) });
+                console.log(`💰 Setting money to $${parseInt(amount).toLocaleString()}...`);
+            },
+            
+            advanceDay: () => {
+                socket.emit('debug_advanceDay');
+                console.log('📅 Advancing to next day...');
+            },
+            
+            addCivic: (amount = 100) => {
+                socket.emit('debug_addCivicStanding', { amount: parseInt(amount) });
+                console.log(`🏛️ Adding ${parseInt(amount)} civic standing...`);
+            },
+            
+            info: () => {
+                socket.emit('debug_getInfo');
+                console.log('📊 Retrieving game state info...');
+            },
+            
+            spawnCitizens: (count = 5) => {
+                socket.emit('debug_spawnCitizens', { count: parseInt(count) });
+                console.log(`👥 Spawning ${parseInt(count)} new citizens...`);
+            },
+            
+            help: () => {
+                console.log(`
+🐛 DEBUG COMMANDS HELP 🐛
+
+💰 Money Commands:
+  debug.money(1000)        - Add $1000 to your account (default: 1000)
+  debug.setMoney(50000)    - Set your money to exactly $50000 (default: 10000)
+
+🎮 Game Commands:
+  debug.advanceDay()       - Force advance to the next day
+  debug.addCivic(100)      - Add civic standing points (default: 100)
+  debug.spawnCitizens(5)   - Spawn new citizens (default: 5)
+
+📊 Info Commands:
+  debug.info()             - Show detailed game state information
+  debug.help()             - Show this help message
+
+Examples:
+  debug.money()            - Add $1000
+  debug.money(5000)        - Add $5000
+  debug.setMoney(100000)   - Set money to $100000
+  debug.advanceDay()       - Skip to next day
+  debug.info()             - See current game stats
+                `);
+            }
+        };
+        
+        // Also add shortcuts for common commands
+        window.addMoney = window.debug.money;
+        window.setMoney = window.debug.setMoney;
+    }
+};
+
+// Initialize debug system when page loads
+DEBUG.init();
+
+// Utility functions for tile ID conversion
+function internalToUserTileId(internalId) {
+	if (typeof internalId !== 'string') return internalId;
+	const parts = internalId.split('-');
+	if (parts.length !== 2) return internalId;
+	const r = parseInt(parts[0]);
+	const c = parseInt(parts[1]);
+	if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r >= 10 || c < 0 || c >= 10) return internalId;
+	
+	const columnLetter = String.fromCharCode(65 + c); // A-J
+	const rowNumber = r + 1; // 1-10
+	return columnLetter + rowNumber;
+}
+
+function userToInternalTileId(userFriendlyId) {
+	if (typeof userFriendlyId !== 'string') return userFriendlyId;
+	if (userFriendlyId.includes('-')) return userFriendlyId; // Already internal format
+	
+	const match = userFriendlyId.match(/^([A-J])(\d+)$/);
+	if (!match) return userFriendlyId;
+	
+	const columnLetter = match[1];
+	const rowNumber = parseInt(match[2]);
+	
+	const c = columnLetter.charCodeAt(0) - 65; // A=0, B=1, etc.
+	const r = rowNumber - 1; // 1=0, 2=1, etc.
+	
+	if (r < 0 || r >= 10 || c < 0 || c >= 10) return userFriendlyId;
+	
+	return `${r}-${c}`;
+}
+
+let myPlayerId = null;
+let currentState = null;
+let countdownInterval = null;
+let myDisplayName = '';
+let networkLatency = 0; // Estimated round-trip time in milliseconds
+let latencySamples = []; // Store recent latency measurements
+let lastServerTime = 0; // Last known server time
+let timeOffset = 0; // Difference between client and server time
+const NAME_STORAGE_KEY = 'minute_mogul_display_name';
+const HOME_BUILD_COST = 100;
+const STORE_BUILD_COST = 300;
+let tooltipHandlersSetup = false;
+let gridHandlersSetup = false;
+let hoverTileId = null;
+let lastMouseX = 0;
+let lastMouseY = 0;
+let lastToastAtSeen = 0;
+let tooltipUpdateTimer = null;
+let tooltipInputsActive = false;
+
+// Tutorial system
+let tutorialActive = false;
+let tutorialStep = 0;
+let tutorialOverlay = null;
+let tutorialText = null;
+let tutorialProgressFill = null;
+let tutorialProgressText = null;
+let tutorialNextBtn = null;
+let tutorialCloseBtn = null;
+let highlightedElements = [];
+let disabledElements = [];
+
+// Initialize tutorial system
+function initializeTutorial() {
+    // Get tutorial DOM elements
+    tutorialOverlay = document.getElementById('tutorial-overlay');
+    tutorialText = document.getElementById('tutorial-text');
+    tutorialProgressFill = document.getElementById('tutorial-progress-fill');
+    tutorialProgressText = document.getElementById('tutorial-progress-text');
+    tutorialNextBtn = document.getElementById('tutorial-next');
+    tutorialCloseBtn = document.getElementById('tutorial-close');
+
+    console.log('Tutorial elements initialized:', {
+        overlay: !!tutorialOverlay,
+        text: !!tutorialText,
+        progressFill: !!tutorialProgressFill,
+        progressText: !!tutorialProgressText,
+        nextBtn: !!tutorialNextBtn,
+        closeBtn: !!tutorialCloseBtn
+    });
+
+    // Set up tutorial event listeners
+    if (tutorialNextBtn) {
+        tutorialNextBtn.addEventListener('click', () => {
+            audioManager.playSound('click', 1);
+            handleTutorialNext();
+        });
+        addButtonSounds(tutorialNextBtn, 'click', 2);
+    }
+    if (tutorialCloseBtn) {
+        tutorialCloseBtn.innerHTML = '▶';
+        tutorialCloseBtn.style.display = 'block';
+        tutorialCloseBtn.title = 'Collapse/Expand';
+        tutorialCloseBtn.addEventListener('click', (e) => {
+            e.stopPropagation(); // Prevent triggering panel click
+            audioManager.playSound('click', 3);
+            // Check if tutorial is completed (completion message is shown)
+            if (tutorialOverlay && true || tutorialOverlay.classList.contains('tutorial-completed')) {
+                // Toggle collapse state
+                const isCollapsed = tutorialOverlay.classList.toggle('tutorial-collapsed');
+                // Update button icon
+                tutorialCloseBtn.innerHTML = isCollapsed ? '◀' : '▶';
+            } else {
+                // Tutorial still active, confirm exit
+                if (confirm('Are you sure you want to exit the tutorial? Your progress will be lost.')) {
+                    hideTutorial();
+                    window.location.href = '/';
+                }
+            }
+        });
+        addButtonSounds(tutorialCloseBtn, 'click', 4);
+    }
+
+    // Make the entire panel clickable when collapsed
+    if (tutorialOverlay) {
+        tutorialOverlay.addEventListener('click', (e) => {
+            if (tutorialOverlay.classList.contains('tutorial-collapsed')) {
+                tutorialOverlay.classList.remove('tutorial-collapsed');
+                // Update button icon
+                if (tutorialCloseBtn) {
+                    tutorialCloseBtn.innerHTML = '▶';
+                }
+            }
+        });
+    }
+
+    // Listen for tutorial-related socket events
+    socket.on('tutorialStarted', handleTutorialStarted);
+    socket.on('tutorialStepCompleted', handleTutorialStepCompleted);
+    socket.on('gameStateUpdate', handleGameStateUpdateForTutorial);
+}
+
+// Tutorial event handlers
+function handleTutorialStarted(data) {
+    console.log('Tutorial started:', data.gameState.tutorial); // Debug log
+    tutorialActive = true;
+    tutorialStep = data.gameState.tutorial ? data.gameState.tutorial.currentStep : 0;
+
+    // Update tutorial display first
+    updateTutorialDisplay(data.gameState);
+
+    // Show tutorial overlay
+    showTutorial();
+
+    // Set up highlights and restrictions
+    highlightTutorialElements(data.gameState);
+    disableNonTutorialElements(data.gameState);
+
+    console.log('Tutorial should now be visible with content'); // Debug log
+}
+
+function handleTutorialStepCompleted(data) {
+    // Check if tutorial has been completed
+
+    // Play tutorial step completion sound
+    audioManager.playSound('switch', 4);
+
+    tutorialStep = data.gameState.tutorial.currentStep;
+    updateTutorialDisplay(data.gameState);
+    highlightTutorialElements(data.gameState);
+    disableNonTutorialElements(data.gameState);
+
+    // Auto-advance if step is completed
+    if (data.gameState.tutorial.canAdvance) {
+        setTimeout(() => {
+            if (tutorialNextBtn) {
+                tutorialNextBtn.style.display = 'block';
+            }
+        }, 1000);
+    }
+}
+
+function handleGameStateUpdateForTutorial(gameState) {
+    
+    console.log('Game state update:', gameState); // Debug log
+
+    // If tutorial is active on client but not in game state, maintain it
+    /*if (tutorialActive && (!gameState.tutorial || !gameState.tutorial.active)) {
+        console.log('Maintaining tutorial state on client'); // Debug log
+        return;
+    }*/
+
+    if (gameState.tutorial && gameState.tutorial.active && gameState.tutorial.playerId === myPlayerId) {
+        console.log('Updating tutorial from game state update'); // Debug log
+        updateTutorialDisplay(gameState);
+        highlightTutorialElements(gameState);
+        disableNonTutorialElements(gameState);
+    }
+
+    // Show tutorial completion message
+    /*if (gameState.tutorialCompletionMessage && !tutorialActive) {
+        showTutorialCompletionMessage(gameState.tutorialCompletionMessage);
+    }*/
+
+    if (!gameState.tutorial.active && gameState.tutorialCompletionMessage) {
+        tutorialActive = false;
+        clearTutorialHighlights();
+        enableAllElements();
+        showTutorialCompletionMessage(gameState.tutorialCompletionMessage);
+        return;
+    }
+}
+
+function handleTutorialNext() {
+    socket.emit('tutorialStepCompleted');
+}
+
+// Tutorial UI functions
+function showTutorial() {
+    console.log('Showing tutorial panel'); // Debug log
+    if (tutorialOverlay) {
+        tutorialOverlay.style.display = 'block';
+        tutorialOverlay.style.zIndex = '1000';
+        // Don't disable body scroll - allow interaction with game
+        console.log('Tutorial panel should be visible now'); // Debug log
+    } else {
+        console.log('Tutorial overlay element not found'); // Debug log
+    }
+}
+
+function hideTutorial() {
+    tutorialActive = false;
+    if (tutorialOverlay) {
+        tutorialOverlay.style.display = 'none';
+    }
+    clearTutorialHighlights();
+    enableAllElements();
+}
+
+function updateTutorialDisplay(gameState) {
+    console.log('Updating tutorial display:', gameState.tutorial); // Debug log
+    if (!gameState.tutorial || !gameState.tutorial.active) {
+        console.log('Tutorial not active or missing'); // Debug log
+        return;
+    }
+
+    const tutorial = gameState.tutorial;
+    tutorialStep = tutorial.currentStep;
+
+    // Update text
+    if (tutorialText) {
+        console.log('Setting tutorial text:', tutorial.guidanceText); // Debug log
+        tutorialText.textContent = tutorial.guidanceText || 'Tutorial content loading...';
+    } else {
+        console.log('Tutorial text element not found'); // Debug log
+    }
+
+    // Update progress
+    if (tutorialProgressText) {
+        tutorialProgressText.textContent = `Step ${tutorial.currentStep + 1} of 4`;
+    }
+
+    if (tutorialProgressFill) {
+        const progressPercent = ((tutorial.currentStep + 1) / 4) * 100;
+        tutorialProgressFill.style.width = `${Math.min(progressPercent, 100)}%`;
+    }
+
+    // Show/hide next button
+    if (tutorialNextBtn) {
+        tutorialNextBtn.style.display = tutorial.canAdvance ? 'block' : 'none';
+    }
+
+    // Show close button always
+    if (tutorialCloseBtn) {
+        tutorialCloseBtn.style.display = tutorial.currentStep > -1 ? 'block' : 'none';
+    }
+}
+
+function highlightTutorialElements(gameState) {
+    clearTutorialHighlights();
+
+    if (!gameState.tutorial || !gameState.tutorial.active) return;
+
+    const tutorial = gameState.tutorial;
+
+    // Highlight specific tile if specified
+    if (tutorial.highlightedTileId) {
+        const tileElement = document.querySelector(`[data-id="${tutorial.highlightedTileId}"]`);
+        if (tileElement) {
+            tileElement.classList.add('tutorial-highlight');
+            highlightedElements.push(tileElement);
+        }
+    }
+
+    // Highlight UI elements if specified
+    if (tutorial.highlightedElements && tutorial.highlightedElements.length > 0) {
+        tutorial.highlightedElements.forEach(elementSelector => {
+            let elements = [];
+            
+            // If selector doesn't start with a CSS selector character, try as ID first, then as class
+            if (!elementSelector.match(/^[#.\[:]/) && elementSelector.trim() !== '') {
+                // Try as ID first
+                const elementById = document.getElementById(elementSelector);
+                if (elementById) {
+                    elements = [elementById];
+                } else {
+                    // Try as class
+                    elements = Array.from(document.getElementsByClassName(elementSelector));
+                }
+            } else {
+                // Use as-is for proper CSS selectors
+                elements = Array.from(document.querySelectorAll(elementSelector));
+            }
+            
+            elements.forEach(element => {
+                element.classList.add('tutorial-highlight');
+                highlightedElements.push(element);
+            });
+        });
+    }
+}
+
+function clearTutorialHighlights() {
+    highlightedElements.forEach(element => {
+        element.classList.remove('tutorial-highlight');
+    });
+    highlightedElements = [];
+}
+
+function disableNonTutorialElements(gameState) {
+    enableAllElements();
+
+    if (!gameState.tutorial || !gameState.tutorial.active) return;
+
+    const tutorial = gameState.tutorial;
+
+    // Disable elements not in the allowed list
+    if (tutorial.pausedActions && tutorial.pausedActions.length > 0) {
+        tutorial.pausedActions.forEach(actionType => {
+            switch (actionType) {
+                case 'buy':
+                    // Disable buy buttons except for highlighted tiles
+                    const buyButtons = document.querySelectorAll('.buy-button');
+                    buyButtons.forEach(button => {
+                        if (!button.closest('.tutorial-highlight')) {
+                            button.classList.add('tutorial-disabled');
+                            disabledElements.push(button);
+                        }
+                    });
+                    break;
+                case 'build':
+                    // Disable build buttons except for highlighted tiles
+                    const buildButtons = document.querySelectorAll('[data-action="build"]');
+                    buildButtons.forEach(button => {
+                        if (!button.closest('.tutorial-highlight')) {
+                            button.classList.add('tutorial-disabled');
+                            disabledElements.push(button);
+                        }
+                    });
+                    break;
+                case 'dedicate':
+                    // Disable dedicate buttons except for highlighted tiles
+                    const dedicateButtons = document.querySelectorAll('[data-action="dedicate"]');
+                    dedicateButtons.forEach(button => {
+                        if (!button.closest('.tutorial-highlight')) {
+                            button.classList.add('tutorial-disabled');
+                            disabledElements.push(button);
+                        }
+                    });
+                    break;
+            }
+        });
+    }
+}
+
+function enableAllElements() {
+    disabledElements.forEach(element => {
+        element.classList.remove('tutorial-disabled');
+    });
+    disabledElements = [];
+}
+
+function showTutorialCompletionMessage(message) {
+    // Update the tutorial panel to show completion message
+    if (!tutorialOverlay || !tutorialText) {
+        return;
+    }
+
+    // Show tutorial overlay if not visible
+    if (tutorialOverlay.style.display === 'none') {
+        tutorialOverlay.style.display = 'block';
+    }
+
+    // Mark tutorial as completed
+    tutorialOverlay.classList.add('tutorial-completed');
+
+    // Update the tutorial text to show completion message
+    tutorialText.textContent = message;
+
+    // Hide the progress bar and next button
+    if (tutorialProgressFill) {
+        tutorialProgressFill.parentElement.style.display = 'none';
+    }
+    if (tutorialProgressText) {
+        tutorialProgressText.style.display = 'none';
+    }
+    if (tutorialNextBtn) {
+        tutorialNextBtn.style.display = 'none';
+    }
+
+    // Change the close button to a collapse button
+/*    if (tutorialCloseBtn) {
+        tutorialCloseBtn.innerHTML = '▶';
+        tutorialCloseBtn.style.display = 'block';
+        tutorialCloseBtn.title = 'Collapse/Expand';
+    }*/
+}
+
+// Room and game state
+let currentRoomId = null;
+let roomInfo = null;
+let gameStarted = false;
+let gameEnded = false;
+let isHost = false;
+
+// Game views
+const VIEWS = {
+    WAITING_ROOM: 'waiting-room',
+    GAME: 'game',
+    POST_GAME: 'post-game'
+};
+let currentView = VIEWS.WAITING_ROOM;
+
+// Toast system
+const Toast = (() => {
+    let host = null;
+    function ensureHost() {
+        if (!host) host = document.getElementById('toasts');
+        return host;
+    }
+    function show(message, type = 'info', options = {}) {
+        const root = ensureHost();
+        if (!root) return;
+        const el = document.createElement('div');
+        el.className = `toast ${type}`;
+        const icon = document.createElement('span');
+        icon.className = 'icon';
+        icon.textContent = type === 'success' ? '✔' : type === 'error' ? '✖' : type === 'warning' ? '⚠' : 'ℹ';
+        const text = document.createElement('span');
+        text.className = 'message';
+        text.textContent = message;
+        const close = document.createElement('button');
+        close.className = 'close';
+        close.setAttribute('aria-label', 'Close');
+        close.textContent = '×';
+        close.addEventListener('click', () => {
+            el.remove();
+        });
+        el.appendChild(icon);
+        el.appendChild(text);
+        el.appendChild(close);
+        root.appendChild(el);
+        const ttl = Number.isFinite(options.ttl) ? options.ttl : 3000;
+        if (ttl > 0) setTimeout(() => el.remove(), ttl);
+    }
+    return { show };
+})();
+
+function getOwnerColor(state, ownerId) {
+	if (!ownerId) return '#efefef';
+	const owner = state.players[ownerId];
+	if (owner && owner.color) return owner.color;
+	// 'natural' or unknown owners
+	return '#d9d9d9';
+}
+
+function getPlayerDisplayName(state, playerId) {
+	if (!playerId || !state.players[playerId]) return 'Unknown Player';
+	const player = state.players[playerId];
+	return player.displayName || player.name || `Player ${playerId.slice(-4)}`;
+}
+
+function setInfoPanel(state) {
+	const infoPanel = document.getElementById('info-panel');
+	const cashValueEl = document.getElementById('cash-value');
+	const me = state.players[myPlayerId] || {};
+	const myCash = me.cash ?? 0;
+	myDisplayName = me.name || myDisplayName || myPlayerId || '';
+	
+	// Update day display
+	if (infoPanel) {
+		const dayValue = infoPanel.querySelector('.stat-value');
+		if (dayValue) {
+			dayValue.textContent = state.day;
+		}
+	}
+	
+	// Update cash display
+	if (cashValueEl) {
+		cashValueEl.textContent = `$${myCash.toLocaleString()}`;
+	}
+
+	// Calculate and update tiles owned
+	const tilesOwnedEl = document.getElementById('tiles-owned-value');
+	if (tilesOwnedEl && state.grid) {
+		let tilesOwned = 0;
+		for (let r = 0; r < state.grid.length; r++) {
+			for (let c = 0; c < state.grid[r].length; c++) {
+				const tile = state.grid[r][c];
+				if (tile && tile.ownerId === myPlayerId) {
+					tilesOwned++;
+				}
+			}
+		}
+		tilesOwnedEl.textContent = tilesOwned.toString();
+	}
+
+	// Calculate and update net worth (cash + property values)
+	const networthEl = document.getElementById('networth-value');
+	if (networthEl && state.grid) {
+		let propertyValue = 0;
+		for (let r = 0; r < state.grid.length; r++) {
+			for (let c = 0; c < state.grid[r].length; c++) {
+				const tile = state.grid[r][c];
+				if (tile && tile.ownerId === myPlayerId) {
+					propertyValue += tile.value || 0;
+				}
+			}
+		}
+		const netWorth = myCash + propertyValue;
+		networthEl.textContent = `$${netWorth.toLocaleString()}`;
+	}
+
+    // Event banner
+    const banner = document.getElementById('event-banner');
+    if (banner) {
+        if (state.currentEvent) {
+            const t = state.currentEvent.type;
+            if (t === 'boom') banner.textContent = 'Economic Boom — citizens earn +$10/day (3 days)';
+            else if (t === 'recession') banner.textContent = 'Recession — base allowance -$5, rent tougher (3 days)';
+            else if (t === 'hotspot') banner.textContent = 'Gentrification Hotspot — 2x2 area +50% income (5 days)';
+            else if (t === 'tax') banner.textContent = 'Tax Day — 5% cash tax applied';
+            else banner.textContent = '';
+        } else {
+            banner.textContent = '';
+        }
+    }
+    
+    // Market conditions
+    updateMarketConditionsDisplay(state);
+}
+
+function updateMarketConditionsDisplay(state) {
+    if (!state.marketConditions) return;
+    
+    const mc = state.marketConditions;
+    const housingStatus = document.getElementById('housing-status');
+    const retailStatus = document.getElementById('retail-status');
+    const homelessCount = document.getElementById('homeless-count');
+    
+    if (housingStatus) {
+        if (mc.housingCrisis) {
+            housingStatus.textContent = 'Housing: CRISIS (+10% rent)';
+            housingStatus.className = 'market-row crisis';
+        } else {
+            housingStatus.textContent = 'Housing: Normal';
+            housingStatus.className = 'market-row normal';
+        }
+    }
+    
+    if (retailStatus) {
+        if (mc.retailDrought) {
+            retailStatus.textContent = 'Retail: DROUGHT (+20% profit)';
+            retailStatus.className = 'market-row crisis';
+        } else {
+            retailStatus.textContent = 'Retail: Normal';
+            retailStatus.className = 'market-row normal';
+        }
+    }
+    
+    if (homelessCount) {
+        homelessCount.textContent = `Homeless: ${mc.homelessCount}/${mc.totalCitizens}`;
+        homelessCount.className = mc.housingCrisis ? 'market-row crisis' : 'market-row normal';
+    }
+}
+
+function startOrUpdateCountdown() {
+	const timerEl = document.getElementById('timer');
+	if (!timerEl) return;
+	const update = () => {
+		const now = Date.now();
+		// Use estimated server time to account for network latency
+		const estimatedServerTime = now + timeOffset;
+		const nextTickAt = (currentState && currentState.nextTickAt) ? currentState.nextTickAt : (estimatedServerTime + 60000);
+
+		// Add network latency compensation to the countdown
+		const latencyCompensation = Math.max(0, networkLatency);
+		const adjustedNextTickAt = nextTickAt + latencyCompensation;
+
+		const msLeft = Math.max(0, adjustedNextTickAt - estimatedServerTime);
+		const seconds = Math.ceil(msLeft / 1000);
+		const timerValue = timerEl.querySelector('.timer-value');
+		if (timerValue) {
+			timerValue.textContent = `${seconds}s`;
+		} else {
+			timerEl.textContent = `Next day in: ${seconds}s`;
+		}
+	};
+	if (!countdownInterval) {
+		countdownInterval = setInterval(update, 250);
+	}
+	update();
+}
+
+function showTileInspector(state, tile) {
+	const inspector = document.getElementById('tile-inspector');
+	const inspectorContent = inspector.querySelector('.inspector-content');
+	
+	// Get proper owner name with real nickname
+	let ownerLabel = 'Unowned';
+	if (tile.ownerId === 'natural') {
+		ownerLabel = 'City';
+	} else if (tile.ownerId && state.players[tile.ownerId]) {
+		const player = state.players[tile.ownerId];
+		ownerLabel = player.name || `Player ${tile.ownerId.slice(0, 4)}`;
+	} else if (tile.ownerId) {
+		ownerLabel = `Player ${tile.ownerId.slice(0, 4)}`;
+	}
+	
+	const content = `
+		<div class="property-detail"><strong>Tile:</strong> ${internalToUserTileId(tile.id)}</div>
+		<div class="property-detail"><strong>Type:</strong> ${tile.type}</div>
+		<div class="property-detail"><strong>Owner:</strong> ${ownerLabel}</div>
+		<div class="property-detail"><strong>Value:</strong> $${tile.value}</div>
+		<div class="property-detail"><strong>Level:</strong> ${tile.level || 0}</div>
+		${tile.type === 'home' ? `<div class="property-detail"><strong>Rent:</strong> $${tile.rent}</div>` : ''}
+		${tile.type === 'home' ? `<div class="property-detail"><strong>Occupied By:</strong> ${tile.occupiedBy || 'None'}</div>` : ''}
+		${tile.type === 'store' ? `<div class="property-detail"><strong>Operation Cost:</strong> $5</div>` : ''}
+		${tile.type === 'store' ? `<div class="property-detail"><strong>Markup:</strong> ${tile.markup || 0}%</div>` : ''}
+		${tile.type === 'store' ? `<div class="property-detail"><strong>Customers (today):</strong> ${tile.dailyCustomers || 0}/${2 + (tile.level || 1) * 2}</div>` : ''}
+		${tile.type === 'store' ? `<div class="property-detail"><strong>Profit (today):</strong> $${tile.dailyProfit || 0}</div>` : ''}
+		${tile.type === 'apartment' ? `<div class="property-detail"><strong>Occupancy:</strong> ${tile.units || 0} / ${tile.maxUnits || 0}</div>` : ''}
+		${tile.type === 'apartment' ? `<div class="property-detail"><strong>Daily Maintenance:</strong> $${15 + ((tile.level || 1) * 20)}</div>` : ''}
+		${tile.type === 'apartment' && tile.unitRents ? `<div class="property-detail"><strong>Unit Rents:</strong> ${tile.unitRents.map((rent, i) => `Unit ${i+1}: $${rent}`).join(', ')}</div>` : ''}
+	`;
+	
+	if (inspectorContent) {
+		inspectorContent.innerHTML = content;
+		appendTileControls(inspectorContent, state, tile);
+	} else {
+		inspector.innerHTML = content;
+		appendTileControls(inspector, state, tile);
+	}
+}
+
+function appendTileControls(container, state, tile) {
+	// Buy (but not for City Hall tiles)
+	if ((tile.ownerId === null || tile.ownerId === 'natural') && !(tile.type && tile.type.startsWith('city_hall'))) {
+		const btn = document.createElement('button');
+		btn.className = 'buy-button';
+		btn.setAttribute('data-action', 'buy');
+		btn.textContent = tile.ownerId === 'natural' ? 'Buy from City' : 'Buy';
+		btn.addEventListener('click', () => {
+			socket.emit('buyTile', { tileId: tile.id });
+		});
+		btn.addEventListener('click', () => audioManager.playSound('click', 1));
+		btn.addEventListener('mouseover', () => audioManager.playSound('rollover', 1, 0.2));
+		container.appendChild(btn);
+	}
+
+	// Build on empty
+	if (tile.ownerId === myPlayerId && tile.type === 'empty') {
+		const buildHome = document.createElement('button');
+		buildHome.className = 'buy-button';
+		buildHome.setAttribute('data-action', 'build');
+		buildHome.style.marginLeft = '8px';
+		buildHome.textContent = `Build Home - $${HOME_BUILD_COST}`;
+        buildHome.classList.add('build-home-button');
+		buildHome.addEventListener('click', () => {
+			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'home' });
+		});
+		addButtonSounds(buildHome, 'click', 2);
+
+		const buildStore = document.createElement('button');
+		buildStore.className = 'buy-button';
+		buildStore.setAttribute('data-action', 'build');
+		buildStore.style.marginLeft = '8px';
+		buildStore.textContent = `Build Store - $${STORE_BUILD_COST}`;
+		buildStore.addEventListener('click', () => {
+			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'store' });
+		});
+		addButtonSounds(buildStore, 'click', 3);
+
+		const buildWorkplace = document.createElement('button');
+		buildWorkplace.className = 'buy-button';
+		buildWorkplace.setAttribute('data-action', 'build');
+		buildWorkplace.style.marginLeft = '8px';
+		buildWorkplace.textContent = 'Build Workplace - $200';
+		buildWorkplace.addEventListener('click', () => {
+			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'workplace' });
+		});
+		addButtonSounds(buildWorkplace, 'click', 4);
+
+		const buildApartment = document.createElement('button');
+		buildApartment.className = 'buy-button';
+		buildApartment.setAttribute('data-action', 'build');
+		buildApartment.style.marginLeft = '8px';
+		buildApartment.style.background = 'var(--accent-orange)';
+		buildApartment.textContent = '🏘️ Build Apartment - $2500';
+		buildApartment.addEventListener('click', () => {
+			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'apartment' });
+		});
+		addButtonSounds(buildApartment, 'click', 5);
+
+		container.appendChild(buildHome);
+		container.appendChild(buildStore);
+		container.appendChild(buildWorkplace);
+		container.appendChild(buildApartment);
+
+		// Add City Hall dedication option if no City Hall exists
+		const cityHallExists = state.cityHall && state.cityHall.exists;
+		if (!cityHallExists) {
+			const dedicateBtn = document.createElement('button');
+			dedicateBtn.className = 'buy-button';
+			dedicateBtn.setAttribute('data-action', 'dedicate');
+			dedicateBtn.style.marginLeft = '8px';
+			dedicateBtn.style.background = 'var(--accent-purple)';
+			dedicateBtn.textContent = '🏗️ Dedicate for City Hall';
+			dedicateBtn.addEventListener('click', () => {
+				showDedicationModal(tile.id);
+			});
+			addButtonSounds(dedicateBtn, 'click', 1);
+			container.appendChild(dedicateBtn);
+		}
+	}
+
+	// City Hall controls
+	if (tile.type && tile.type.startsWith('city_hall')) {
+		const cityHallBtn = document.createElement('button');
+		cityHallBtn.className = 'buy-button';
+		cityHallBtn.setAttribute('data-action', 'city-hall');
+		cityHallBtn.style.marginLeft = '8px';
+		cityHallBtn.textContent = '🏛️ View City Hall';
+		cityHallBtn.addEventListener('click', () => {
+			showCityHallModal();
+		});
+		addButtonSounds(cityHallBtn, 'click', 2);
+		container.appendChild(cityHallBtn);
+	}
+
+	// Owner controls
+	if (tile.ownerId === myPlayerId) {
+		if (tile.type === 'home') {
+			const rentInput = document.createElement('input');
+			rentInput.type = 'number';
+			rentInput.min = '10';
+			rentInput.value = String(tile.rent ?? 10);
+			rentInput.style.marginLeft = '8px';
+			// Auto-select all text when clicked
+			rentInput.addEventListener('click', () => {
+				rentInput.select();
+			});
+			// Track when input is being actively edited
+			rentInput.addEventListener('focus', () => {
+				tooltipInputsActive = true;
+			});
+			rentInput.addEventListener('blur', () => {
+				tooltipInputsActive = false;
+			});
+			const rentBtn = document.createElement('button');
+			rentBtn.className = 'buy-button';
+			rentBtn.setAttribute('data-action', 'set-rent');
+			rentBtn.style.marginLeft = '6px';
+			rentBtn.textContent = 'Set Rent';
+			rentBtn.addEventListener('click', () => {
+				const val = Number(rentInput.value);
+				socket.emit('setHomeRent', { tileId: tile.id, rent: val });
+			});
+			addButtonSounds(rentBtn, 'click', 3);
+			container.appendChild(rentInput);
+			container.appendChild(rentBtn);
+		}
+
+		if (tile.type === 'store') {
+			const markupInput = document.createElement('input');
+			markupInput.type = 'number';
+			markupInput.min = '0';
+			markupInput.max = '100';
+			markupInput.value = String(tile.markup ?? 0);
+			markupInput.style.marginLeft = '8px';
+			// Auto-select all text when clicked
+			markupInput.addEventListener('click', () => {
+				markupInput.select();
+			});
+			// Track when input is being actively edited
+			markupInput.addEventListener('focus', () => {
+				tooltipInputsActive = true;
+			});
+			markupInput.addEventListener('blur', () => {
+				tooltipInputsActive = false;
+			});
+			const markupBtn = document.createElement('button');
+			markupBtn.className = 'buy-button';
+			markupBtn.setAttribute('data-action', 'set-markup');
+			markupBtn.style.marginLeft = '6px';
+			markupBtn.textContent = 'Set Markup';
+			markupBtn.addEventListener('click', () => {
+				const val = Number(markupInput.value);
+				socket.emit('setStoreMarkup', { tileId: tile.id, markup: val });
+			});
+			addButtonSounds(markupBtn, 'click', 4);
+			container.appendChild(markupInput);
+			container.appendChild(markupBtn);
+		}
+
+		if (tile.type === 'apartment') {
+			// Add unit rent controls for each unit
+			if (false && tile.unitRents && tile.unitRents.length > 0) { //disable unit rent controls directly form tooltip, user intended to use the modal
+				const unitControls = document.createElement('div');
+				unitControls.className = 'apartment-units';
+				unitControls.style.marginTop = '10px';
+
+				tile.unitRents.forEach((rent, unitIndex) => {
+					const unitDiv = document.createElement('div');
+					unitDiv.style.display = 'flex';
+					unitDiv.style.alignItems = 'center';
+					unitDiv.style.marginBottom = '4px';
+
+					const unitLabel = document.createElement('span');
+					unitLabel.textContent = `Unit ${unitIndex + 1}:`;
+					unitLabel.style.minWidth = '60px';
+
+					const rentInput = document.createElement('input');
+					rentInput.type = 'number';
+					rentInput.min = '10';
+					rentInput.value = String(rent);
+					rentInput.style.width = '80px';
+					rentInput.style.marginRight = '6px';
+					rentInput.addEventListener('click', () => rentInput.select());
+
+					const rentBtn = document.createElement('button');
+					rentBtn.className = 'buy-button';
+					rentBtn.textContent = 'Set';
+					rentBtn.addEventListener('click', () => {
+						const val = Number(rentInput.value);
+						socket.emit('setApartmentUnitRent', { tileId: tile.id, unitIndex, rent: val });
+					});
+					addButtonSounds(rentBtn, 'click', 5);
+
+					const occupancyLabel = document.createElement('span');
+					occupancyLabel.textContent = tile.unitOccupants[unitIndex] ? 'Occupied' : 'Vacant';
+					occupancyLabel.style.marginLeft = '8px';
+					occupancyLabel.style.fontSize = '0.9em';
+					occupancyLabel.style.color = tile.unitOccupants[unitIndex] ? 'var(--success)' : 'var(--text-secondary)';
+
+					unitDiv.appendChild(unitLabel);
+					unitDiv.appendChild(rentInput);
+					unitDiv.appendChild(rentBtn);
+					unitDiv.appendChild(occupancyLabel);
+					unitControls.appendChild(unitDiv);
+				});
+
+				container.appendChild(unitControls);
+			}
+		}
+
+        if (tile.type === 'store' && tile.closed) {
+            const reopenBtn = document.createElement('button');
+            reopenBtn.className = 'buy-button';
+            reopenBtn.setAttribute('data-action', 'reopen');
+            reopenBtn.style.marginLeft = '8px';
+            const reopenCost = Math.floor((tile.value || 0) * 0.25);
+            reopenBtn.textContent = `Reopen ($${reopenCost})`;
+            reopenBtn.addEventListener('click', () => {
+                socket.emit('reopenStore', { tileId: tile.id });
+            });
+            addButtonSounds(reopenBtn, 'click', 1);
+            container.appendChild(reopenBtn);
+        }
+		// Upgrade button for buildings - workplace soon
+		if (['home', 'store', /*'workplace',*/ 'apartment'].includes(tile.type) && tile.level < 5) {
+			const upgradeBtn = document.createElement('button');
+			upgradeBtn.className = 'buy-button';
+			upgradeBtn.setAttribute('data-action', 'upgrade');
+			upgradeBtn.style.marginLeft = '8px';
+			let upgradeCost = Math.floor((tile.value || 0) * 0.8);
+            if (tile.type === 'apartment') {
+                //calculate special upgrade cost for apartments
+                let assessedValue = tile.value;
+                switch (tile.level) {
+                    case 1:
+                        if (tile.value < 5000) assessedValue = 5000;
+                        break;
+                    case 2:
+                        if (tile.value < 10000) assessedValue = 10000;
+                        break;
+                    case 3:
+                        if (tile.value < 15000) assessedValue = 15000;
+                        break;
+                    case 4:
+                        if (tile.value < 20000) assessedValue = 20000;
+                        break;
+                    case 5:
+                        if (tile.value < 25000) assessedValue = 25000;
+                        break;
+                }
+                upgradeCost = Math.floor(assessedValue * 0.8);
+            }
+			upgradeBtn.textContent = `Upgrade (Lv ${tile.level || 0}) - $${upgradeCost}`;
+			upgradeBtn.addEventListener('click', () => {
+				socket.emit('upgradeTile', { tileId: tile.id });
+			});
+			addButtonSounds(upgradeBtn, 'click', 2);
+			container.appendChild(upgradeBtn);
+		}
+
+		// Demolish button for buildings
+		if (['home', 'store', 'workplace', 'apartment'].includes(tile.type)) {
+			const demolishBtn = document.createElement('button');
+			demolishBtn.className = 'buy-button';
+			demolishBtn.setAttribute('data-action', 'demolish');
+			demolishBtn.style.marginLeft = '8px';
+			demolishBtn.textContent = 'Demolish';
+			demolishBtn.addEventListener('click', () => {
+				if (confirm('Demolish this building? This is irreversible and refunds no money.')) {
+					socket.emit('demolishBuilding', { tileId: tile.id });
+				}
+			});
+			addButtonSounds(demolishBtn, 'click', 3);
+			container.appendChild(demolishBtn);
+		}
+
+		// Sell tile to bank button for empty land only
+		if (tile.type === 'empty') {
+			const sellTileBtn = document.createElement('button');
+			sellTileBtn.className = 'buy-button';
+			sellTileBtn.setAttribute('data-action', 'sell');
+			sellTileBtn.style.marginLeft = '8px';
+			const sellPayout = Math.floor((tile.baseValue || tile.value) * 0.3);
+			sellTileBtn.textContent = `Sell Tile to Bank ($${sellPayout})`;
+			sellTileBtn.addEventListener('click', () => {
+				if (confirm(`Sell this empty tile to the bank for $${sellPayout}? You will lose ownership and it will become purchasable by anyone.`)) {
+					socket.emit('sellTileToBank', { tileId: tile.id });
+				}
+			});
+			addButtonSounds(sellTileBtn, 'click', 4);
+			container.appendChild(sellTileBtn);
+		}
+	}
+    if (tutorialActive) {
+        highlightTutorialElements(currentState);
+    }
+}
+
+// Tooltip logic
+let stickyTileId = null;
+
+function calculateTooltipPosition(tooltip, mouseX, mouseY) {
+    // Get tooltip dimensions
+    const tooltipRect = tooltip.getBoundingClientRect();
+    const tooltipWidth = tooltipRect.width || 280; // fallback to max-width
+    const tooltipHeight = tooltipRect.height || 200; // estimated height
+    
+    // Get viewport dimensions
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    
+    // Default offset from cursor
+    let offsetX = 12;
+    let offsetY = 12;
+    
+    // Calculate initial position
+    let x = mouseX + offsetX;
+    let y = mouseY + offsetY;
+    
+    // Check right boundary
+    if (x + tooltipWidth > viewportWidth - 10) {
+        x = mouseX - tooltipWidth - offsetX; // Position to the left of cursor
+    }
+    
+    // Check bottom boundary
+    if (y + tooltipHeight > viewportHeight - 10) {
+        y = mouseY - tooltipHeight - offsetY; // Position above cursor
+    }
+    
+    // Check left boundary
+    if (x < 10) {
+        x = 10;
+    }
+    
+    // Check top boundary
+    if (y < 10) {
+        y = 10;
+    }
+    
+    return { x, y };
+}
+
+function updateTooltipPosition(mouseX, mouseY) {
+    const tooltip = document.getElementById('tile-tooltip');
+    if (!tooltip || stickyTileId || tooltip.getAttribute('aria-hidden') === 'true') return;
+    
+    // Throttle updates for better performance
+    if (tooltipUpdateTimer) {
+        clearTimeout(tooltipUpdateTimer);
+    }
+    
+    tooltipUpdateTimer = setTimeout(() => {
+        const position = calculateTooltipPosition(tooltip, mouseX, mouseY);
+        tooltip.style.left = `${position.x}px`;
+        tooltip.style.top = `${position.y}px`;
+        tooltipUpdateTimer = null;
+    }, 16); // ~60fps
+}
+
+function hideTooltipIfNotSticky(e) {
+    const tooltip = document.getElementById('tile-tooltip');
+    if (!tooltip) return;
+    if (stickyTileId) return;
+    
+    // Clear any pending position updates
+    if (tooltipUpdateTimer) {
+        clearTimeout(tooltipUpdateTimer);
+        tooltipUpdateTimer = null;
+    }
+    
+    tooltip.setAttribute('aria-hidden', 'true');
+    tooltip.style.display = 'none';
+    tooltip.classList.remove('sticky');
+}
+
+function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
+    const tooltip = document.getElementById('tile-tooltip');
+    if (!tooltip) return;
+    
+    // Get proper owner name with real nickname
+    let ownerLabel = 'Unowned';
+    if (tile.ownerId === 'natural') {
+        ownerLabel = 'City';
+    } else if (tile.ownerId && state.players[tile.ownerId]) {
+        const player = state.players[tile.ownerId];
+        ownerLabel = player.name || `Player ${tile.ownerId.slice(0, 4)}`;
+    } else if (tile.ownerId) {
+        ownerLabel = `Player ${tile.ownerId.slice(0, 4)}`;
+    }
+    let dailySpend = '';
+    if (tile.type === 'home' && tile.occupiedBy && Array.isArray(state.citizens)) {
+        const cit = state.citizens.find((c) => c.id === tile.occupiedBy);
+        if (cit) {
+            const spentAmount = cit.dailySpent || 0;
+            const allowanceAmount = cit.dailyAllowance || 0;
+            if (allowanceAmount === 0 && !cit.homeTileId) {
+                // This shouldn't happen since homeless citizens don't occupy homes, but just in case
+                dailySpend = `<div style="color: #ef4444;"><strong>Status:</strong> Homeless (no income)</div>`;
+            } else {
+                // Check for economic boom bonus
+                let boomBonus = '';
+                if (state.currentEvent && state.currentEvent.type === 'boom') {
+                    const totalSpendingPower = allowanceAmount + 10;
+                    boomBonus = `<div><strong>Boom Bonus:</strong> +$10 <span style="color: #94a3b8; font-size: 11px;">(total: $${totalSpendingPower})</span></div>`;
+                }
+                
+                dailySpend = `
+                    <div><strong>Daily Allowance:</strong> $${allowanceAmount}</div>
+                    ${boomBonus}
+                    <div><strong>Daily Spend:</strong> $${spentAmount} <span style="color: #94a3b8; font-size: 11px;">(rent + shopping)</span></div>
+                `;
+            }
+        }
+    }
+    
+    // Get heatmap information
+    let heatmapInfo = '';
+    const [r, c] = tile.id.split('-').map(n => parseInt(n));
+    if (state.heatmap && state.heatmap[r] && state.heatmap[r][c]) {
+        const heatTile = state.heatmap[r][c];
+        const baseValue = tile.baseValue || 50;
+        const multiplier = tile.heatmapValue || 1.0;
+        
+        // Add detailed factor breakdown
+        let factorDetails = '';
+        if (tile.level > 1) {
+            factorDetails += `<div class="factor">• Level ${tile.level}: +${((tile.level - 1) * 30)}% value</div>`;
+        }
+        if (tile.type === 'store' && tile.earnHistory && tile.earnHistory.length > 0) {
+            const avgEarnings = tile.earnHistory.reduce((sum, val) => sum + (val || 0), 0) / tile.earnHistory.length;
+            
+            // Calculate the actual profit multiplier using the same logic as backend
+            const profitMultiplier = 1.0 + Math.max(0, avgEarnings / 50);
+            const cappedMultiplier = Math.min(5.0, profitMultiplier);
+            const profitBonus = ((cappedMultiplier - 1.0) * 100).toFixed(0);
+            
+            if (avgEarnings > 0) {
+                factorDetails += `<div class="factor">• Daily Profit ($${avgEarnings.toFixed(1)}): +${profitBonus}% value</div>`;
+            } else if (avgEarnings < 0) {
+                factorDetails += `<div class="factor">• Losing Money ($${avgEarnings.toFixed(1)}): -20% value</div>`;
+            }
+            
+            if (tile.closed) {
+                factorDetails += `<div class="factor">• Store Closed: -40% value</div>`;
+            }
+        }
+        if (tile.type === 'home' && tile.occupiedBy) {
+            factorDetails += `<div class="factor">• Occupied Home: +20% value</div>`;
+        }
+        if (state.marketConditions && state.marketConditions.housingCrisis && tile.type === 'home') {
+            factorDetails += `<div class="factor">• Housing Crisis: +20% value</div>`;
+        }
+        if (state.marketConditions && state.marketConditions.retailDrought && tile.type === 'store') {
+            factorDetails += `<div class="factor">• Retail Drought: +15% value</div>`;
+        }
+        if (tile.type === 'empty') {
+            // Calculate empty tile scarcity multiplier (matching backend logic)
+            let availableEmptyTiles = 0;
+            const totalTiles = 100; // 10x10 grid
+            
+            if (state.grid) {
+                for (let row of state.grid) {
+                    for (let gridTile of row) {
+                        if (gridTile.type === 'empty' && (!gridTile.ownerId || gridTile.ownerId === 'natural')) {
+                            availableEmptyTiles++;
+                        }
+                    }
+                }
+            }
+            
+            const scarcityRatio = availableEmptyTiles / totalTiles;
+            const baseScarcity = 0.5;
+            const scarcityMultiplier = Math.pow(baseScarcity / Math.max(0.01, scarcityRatio), 1.5);
+            const cappedScarcityMultiplier = Math.min(15.0, Math.max(1.0, scarcityMultiplier));
+            
+            if (cappedScarcityMultiplier > 1.1) {
+                const scarcityBonus = ((cappedScarcityMultiplier - 1.0) * 100).toFixed(0);
+                factorDetails += `<div class="factor">• Land Scarcity (${availableEmptyTiles}/${totalTiles} available): +${scarcityBonus}% value</div>`;
+            }
+            
+            if (state.marketConditions && state.marketConditions.housingCrisis) {
+                factorDetails += `<div class="factor">• Housing Crisis: +40% value</div>`;
+            }
+        }
+        
+        heatmapInfo = `
+            <div><strong>Base Value:</strong> $${baseValue}</div>
+            <div><strong>Market Multiplier:</strong> ${multiplier.toFixed(2)}x</div>
+            <div><strong>Trend:</strong> ${heatTile.trend}</div>
+            ${factorDetails ? `<div class="factors-title"><strong>Value Factors:</strong></div>${factorDetails}` : ''}
+        `;
+    }
+    
+    tooltip.innerHTML = `
+        <div><strong>Tile:</strong> ${internalToUserTileId(tile.id)}</div>
+        <div><strong>Type:</strong> ${tile.type}</div>
+        <div><strong>Owner:</strong> ${ownerLabel}</div>
+        <div><strong>Value:</strong> $${tile.value}</div>
+        ${heatmapInfo}
+        ${tile.type === 'apartment' ? `<div><strong>Occupancy:</strong> ${tile.units || 0} / ${tile.maxUnits || 0}</div>` : ''}
+        ${tile.type === 'apartment' ? `<div><strong>Daily Maintenance:</strong> $${15 + ((tile.level || 1) * 20)}</div>` : ''}
+        ${tile.type === 'home' ? `<div><strong>Rent:</strong> $${tile.rent}</div>` : ''}
+        ${tile.type === 'home' ? `<div><strong>Occupied By:</strong> ${tile.occupiedBy || 'None'}</div>` : ''}
+        ${tile.type === 'apartment' ? `<div><strong>Unit Rents:</strong> ${tile.unitRents ? tile.unitRents.map((rent, i) => `Unit ${i+1}: $${rent}`).join(', ') : 'None'}</div>` : ''}
+        ${tile.type === 'store' ? `<div><strong>Operation Cost:</strong> $5</div>` : ''}
+        ${tile.type === 'store' ? `<div><strong>Markup:</strong> ${tile.markup || 0}%</div>` : ''}
+        ${tile.type === 'store' ? `<div><strong>Status:</strong> <span class="${tile.closed ? 'store-closed' : 'store-open'}">${tile.closed ? 'CLOSED' : 'Open'}</span></div>` : ''}
+        ${tile.type === 'store' && !tile.closed ? `<div><strong>Customers (today):</strong> ${tile.dailyCustomers || 0}/${2 + (tile.level || 1) * 2}</div>` : ''}
+        ${tile.type === 'store' && !tile.closed ? `<div><strong>Profit (today):</strong> $${tile.dailyProfit || 0}</div>` : ''}
+        ${tile.type === 'store' && tile.closed ? `<div class="closed-message">Store is closed and not accepting customers</div>` : ''}
+        ${dailySpend}
+        ${tile.type === 'apartment' ? `<button class="show-more-btn" onclick="showApartmentModal('${tile.id}')" style="margin-top: 8px; background: var(--accent-blue); color: white; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer;">Show More Details</button>` : ''}
+    `;
+
+    // If sticky, append full controls like inspector
+    if (sticky) {
+        tooltip.classList.add('sticky');
+        appendTileControls(tooltip, state, tile);
+    } else if (false) { // disable buy button for non sticky tooltips
+        tooltip.classList.remove('sticky');
+        // For non-sticky tooltips, add buy button for purchasable properties (but not City Hall)
+        if ((tile.ownerId === null || tile.ownerId === 'natural') && !(tile.type && tile.type.startsWith('city_hall'))) {
+            const buyBtn = document.createElement('button');
+            buyBtn.className = 'buy-button';
+            buyBtn.setAttribute('data-action', 'buy');
+            buyBtn.textContent = tile.ownerId === 'natural' ? 'Buy from City' : 'Buy';
+            buyBtn.style.marginTop = '8px';
+            buyBtn.addEventListener('click', () => {
+                socket.emit('buyTile', { tileId: tile.id });
+            });
+            addButtonSounds(buyBtn, 'click', 5);
+            tooltip.appendChild(buyBtn);
+        }
+    }
+
+    // Position tooltip with boundary detection
+    if (!sticky || forcePosition || tooltip.getAttribute('aria-hidden') === 'true') {
+        // First make tooltip visible to get accurate dimensions
+        tooltip.style.display = 'block';
+        tooltip.style.visibility = 'hidden'; // Hide while measuring
+        
+        // Calculate optimal position
+        const position = calculateTooltipPosition(tooltip, x, y);
+        
+        // Apply position
+        tooltip.style.left = `${position.x}px`;
+        tooltip.style.top = `${position.y}px`;
+        
+        // Make tooltip visible
+        tooltip.style.visibility = 'visible';
+    }
+
+    disableNonTutorialElements(state);
+    const allowedTileTypes = state.tutorial.allowedTileTypes;
+    // Disable tooltip buttons for tile types not in allowedTileTypes
+    if (Array.isArray(allowedTileTypes) && tile.type && !allowedTileTypes.includes(tile.type)) {
+        // Disable all buttons inside the tooltip
+        const buttons = tooltip.querySelectorAll('button');
+        buttons.forEach(btn => {
+            btn.disabled = true;
+            btn.classList.add('tutorial-disabled');
+            btn.title = 'This action is disabled in the tutorial';
+        });
+    }
+
+    tooltip.setAttribute('aria-hidden', 'false');
+    tooltip.style.display = 'block';
+}
+
+function render(state) {
+	// Only render if game is started
+	if (currentView !== VIEWS.GAME || !gameStarted) {
+		return;
+	}
+	
+	currentState = state;
+	setInfoPanel(state);
+	updatePlayerInfoWithCivicStanding();
+	
+	// Only show countdown if game hasn't ended
+	if (!gameEnded) {
+		startOrUpdateCountdown();
+	} else {
+		// Show game end banner if game has ended
+		if (state.leaderboard && state.leaderboard.length > 0) {
+			showGameEndBanner(state.leaderboard);
+		}
+	}
+
+	const grid = document.getElementById('game-grid');
+	grid.innerHTML = '';
+
+	// Global handlers to hide tooltip when not over grid or to dismiss sticky on outside click
+	if (!tooltipHandlersSetup) {
+		tooltipHandlersSetup = true;
+		document.addEventListener('click', (ev) => {
+			const tooltip = document.getElementById('tile-tooltip');
+			const insideTooltip = tooltip && tooltip.contains(ev.target);
+			const insideTile = ev.target && ev.target.classList && ev.target.classList.contains('tile');
+			if (!insideTooltip && !insideTile) {
+				stickyTileId = null;
+				hoverTileId = null;
+				hideTooltipIfNotSticky();
+			}
+		});
+		document.addEventListener('mousemove', (ev) => {
+			if (stickyTileId) return;
+			const gridEl = document.getElementById('game-grid');
+			if (!gridEl) return;
+			const rect = gridEl.getBoundingClientRect();
+			const overGrid = ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom;
+			if (!overGrid) {
+				hoverTileId = null;
+				hideTooltipIfNotSticky();
+			} else if (hoverTileId) {
+				// Update tooltip position smoothly when over grid
+				lastMouseX = ev.clientX;
+				lastMouseY = ev.clientY;
+				updateTooltipPosition(ev.clientX, ev.clientY);
+			}
+		});
+	}
+
+	// Hide tooltip when pointer leaves the grid entirely (only when not sticky)
+	if (!gridHandlersSetup) {
+		gridHandlersSetup = true;
+		grid.addEventListener('mouseleave', () => {
+			if (!stickyTileId) hideTooltipIfNotSticky();
+		});
+	}
+
+	for (let r = 0; r < state.grid.length; r += 1) {
+		for (let c = 0; c < state.grid[r].length; c += 1) {
+			const tile = state.grid[r][c];
+			const div = document.createElement('div');
+			const bonusClasses = [
+				tile.bonusAdjacency ? 'bonus-adj' : '',
+				tile.bonusRow ? 'bonus-row' : '',
+				tile.bonusCol ? 'bonus-col' : '',
+				tile.bonusBlock ? 'bonus-block' : '',
+			].filter(Boolean).join(' ');
+			let hotspotClass = '';
+			if (state.currentEvent && state.currentEvent.type === 'hotspot') {
+				const { hotRow, hotCol } = state.currentEvent.params || {};
+				if (typeof hotRow === 'number' && typeof hotCol === 'number') {
+					if (r >= hotRow && r <= hotRow + 1 && c >= hotCol && c <= hotCol + 1) hotspotClass = 'hotspot';
+				}
+			}
+			
+			// Add heatmap classes based on property value trends
+			let heatmapClass = '';
+			if (state.heatmap && state.heatmap[r] && state.heatmap[r][c]) {
+				const heatTile = state.heatmap[r][c];
+				if (heatTile.trend === 'rising') heatmapClass = 'heatmap-rising';
+				else if (heatTile.trend === 'falling') heatmapClass = 'heatmap-falling';
+			}
+			
+			div.className = `tile ${tile.type} ${tile.ownerId === 'natural' ? 'natural' : ''} ${tile.closed ? 'closed' : ''} ${bonusClasses} ${hotspotClass} ${heatmapClass}`.trim();
+			div.dataset.id = tile.id;
+			div.dataset.type = tile.type;
+			div.style.background = getOwnerColor(state, tile.ownerId);
+
+			// Helper function to add click handler to tile elements
+			const addTileElementClickHandler = (element) => {
+				element.addEventListener('click', (ev) => {
+					ev.stopPropagation(); // Prevent event bubbling
+					// Trigger the same behavior as clicking the tile
+					if (stickyTileId === tile.id) {
+						stickyTileId = null;
+						hideTooltipIfNotSticky();
+					} else {
+						stickyTileId = tile.id;
+						hoverTileId = null; // switching to sticky
+						// Move tooltip to new cursor position when switching selection
+						showTileTooltip(state, tile, ev.clientX, ev.clientY, true, true);
+					}
+				});
+			};
+
+			// Level badge for homes, stores, and apartments
+            if (tile.type === 'home' || tile.type === 'store' || tile.type === 'workplace' || tile.type === 'apartment') {
+				const badge = document.createElement('div');
+				badge.className = 'level-badge';
+				badge.textContent = `L${tile.level || 0}`;
+				addTileElementClickHandler(badge);
+				div.appendChild(badge);
+			}
+
+			// Building type icon in top right
+			if (tile.type === 'home' || tile.type === 'store' || tile.type === 'workplace' || tile.type === 'apartment' || tile.type.startsWith('city_hall')) {
+				const typeIcon = document.createElement('div');
+				typeIcon.className = 'building-type-icon';
+				
+				if (tile.type === 'home') {
+					typeIcon.innerHTML = '🏠';
+					typeIcon.title = 'Home';
+				} else if (tile.type === 'store') {
+					typeIcon.innerHTML = '🏪';
+					typeIcon.title = 'Store';
+				} else if (tile.type === 'workplace') {
+					typeIcon.innerHTML = '🏢';
+					typeIcon.title = 'Workplace';
+				} else if (tile.type === 'apartment') {
+					typeIcon.innerHTML = '🏘️';
+					typeIcon.title = 'Apartment Complex';
+				} else if (tile.type === 'city_hall_construction') {
+					typeIcon.innerHTML = '🏗️';
+					typeIcon.title = 'City Hall Under Construction';
+				} else if (tile.type.startsWith('city_hall_tier_')) {
+					const tier = tile.type.split('_')[3];
+					if (tier === '5') {
+						typeIcon.innerHTML = '🏛️';
+						typeIcon.title = 'City Hall (Completed)';
+					} else {
+						typeIcon.innerHTML = '🏢';
+						typeIcon.title = `City Hall (Tier ${tier})`;
+					}
+				}
+				
+				addTileElementClickHandler(typeIcon);
+				div.appendChild(typeIcon);
+			}
+
+			// Status indicators
+			const statusContainer = document.createElement('div');
+			statusContainer.className = 'tile-status-container';
+			
+			// For sale indicator
+			if (tile.isListed) {
+				const forSaleIcon = document.createElement('div');
+				forSaleIcon.className = 'status-icon for-sale';
+				forSaleIcon.title = `For Sale - $${tile.askingPrice}`;
+				forSaleIcon.innerHTML = '💰';
+				addTileElementClickHandler(forSaleIcon);
+				statusContainer.appendChild(forSaleIcon);
+			}
+			
+			// Occupied indicator for homes
+			if (tile.type === 'home' && tile.occupiedBy) {
+				const occupiedIcon = document.createElement('div');
+				occupiedIcon.className = 'status-icon occupied';
+				occupiedIcon.title = 'Occupied';
+				occupiedIcon.innerHTML = '👤';
+				addTileElementClickHandler(occupiedIcon);
+				statusContainer.appendChild(occupiedIcon);
+			}
+			
+			// Vacant indicator for homes
+			if (tile.type === 'home' && !tile.occupiedBy && tile.ownerId && tile.ownerId !== 'natural') {
+				const vacantIcon = document.createElement('div');
+				vacantIcon.className = 'status-icon vacant';
+				vacantIcon.title = 'Vacant';
+				vacantIcon.innerHTML = '🏠';
+				addTileElementClickHandler(vacantIcon);
+				statusContainer.appendChild(vacantIcon);
+			}
+			
+			// Closed store indicator
+			if (tile.type === 'store' && tile.closed) {
+				const closedIcon = document.createElement('div');
+				closedIcon.className = 'status-icon closed';
+				closedIcon.title = 'Store Closed';
+				closedIcon.innerHTML = '🚫';
+				addTileElementClickHandler(closedIcon);
+				statusContainer.appendChild(closedIcon);
+			}
+			
+			// City-owned indicator
+			if (tile.ownerId === 'natural') {
+				const cityIcon = document.createElement('div');
+				cityIcon.className = 'status-icon city-owned';
+				cityIcon.title = 'City Owned';
+				cityIcon.innerHTML = '🏛️';
+				addTileElementClickHandler(cityIcon);
+				statusContainer.appendChild(cityIcon);
+			}
+			
+			
+			// Add status container to tile if it has any indicators
+			if (statusContainer.children.length > 0) {
+				div.appendChild(statusContainer);
+			}
+
+			// Only add event listeners if game hasn't ended
+			if (!gameEnded) {
+				div.addEventListener('mousemove', (ev) => {
+					if (stickyTileId) return; // don't move tooltip when sticky
+					lastMouseX = ev.clientX;
+					lastMouseY = ev.clientY;
+					
+					// If tooltip is already showing for this tile, just update position smoothly
+					if (hoverTileId === tile.id) {
+						updateTooltipPosition(ev.clientX, ev.clientY);
+					} else {
+						// Show tooltip for new tile
+						hoverTileId = tile.id;
+						showTileTooltip(state, tile, ev.clientX, ev.clientY, false);
+					}
+				});
+				div.addEventListener('mouseleave', () => {
+					if (stickyTileId) return;
+					hoverTileId = null;
+					hideTooltipIfNotSticky();
+				});
+				div.addEventListener('click', (ev) => {
+					if (stickyTileId === tile.id) {
+						stickyTileId = null;
+						hideTooltipIfNotSticky();
+					} else {
+						stickyTileId = tile.id;
+						hoverTileId = null; // switching to sticky
+						// Move tooltip to new cursor position when switching selection
+						showTileTooltip(state, tile, ev.clientX, ev.clientY, true, true);
+					}
+				});
+			}
+
+			grid.appendChild(div);
+		}
+	}
+}
+
+// Setup display name functionality
+function setupDisplayName() {
+    const input = document.getElementById('display-name-input');
+    if (input && currentState && currentState.players[myPlayerId]) {
+        const storedName = (() => { try { return localStorage.getItem(NAME_STORAGE_KEY) || ''; } catch (_) { return ''; } })();
+        const serverName = currentState.players[myPlayerId].name || '';
+        if (storedName) {
+            input.value = storedName;
+            if (storedName !== serverName) {
+                socket.emit('setDisplayName', { name: storedName });
+            }
+        } else {
+            input.value = serverName;
+        }
+    }
+    const saveBtn = document.getElementById('display-name-save');
+    if (saveBtn) {
+        saveBtn.removeEventListener('click', handleDisplayNameSave); // Remove any existing listener
+        saveBtn.addEventListener('click', handleDisplayNameSave);
+    }
+}
+
+function handleDisplayNameSave() {
+    const name = (document.getElementById('display-name-input').value || '').trim();
+    try { localStorage.setItem(NAME_STORAGE_KEY, name); } catch (_) {}
+    socket.emit('setDisplayName', { name });
+}
+
+// View management
+function showWaitingRoom() {
+    currentView = VIEWS.WAITING_ROOM;
+    
+    // Hide game elements
+    const gameElements = ['game-grid', 'info-panel', 'earnings-panel', 'leaderboard', 'action-log'];
+    gameElements.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', true);
+    });
+    
+    // Show or create waiting room
+    let waitingRoom = document.getElementById('waiting-room');
+    if (!waitingRoom) {
+        waitingRoom = createWaitingRoomHTML();
+        document.body.appendChild(waitingRoom);
+    }
+    waitingRoom.classList.toggle('hidden', false);
+    
+    updateWaitingRoom();
+}
+
+function showGameView() {
+    currentView = VIEWS.GAME;
+    gameStarted = true;
+    
+    // Hide waiting room
+    const waitingRoom = document.getElementById('waiting-room');
+    if (waitingRoom) waitingRoom.style.display = 'none';
+    
+    // Show game elements
+    const gameElements = ['game-grid', 'info-panel', 'earnings-panel', 'leaderboard', 'action-log'];
+    gameElements.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', false);
+    });
+}
+
+function showGameEndView() {
+    currentView = VIEWS.GAME;
+    gameStarted = true;
+    
+    // Hide waiting room
+    const waitingRoom = document.getElementById('waiting-room');
+    if (waitingRoom) waitingRoom.style.display = 'none';
+    
+    // Show game elements
+    const gameElements = ['game-grid', 'info-panel', 'earnings-panel', 'leaderboard', 'action-log'];
+    gameElements.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', false);
+    });
+    
+    // Disable all game interactions
+    disableGameInteractions();
+    
+    // Render the current state
+    if (currentState) {
+        render(currentState);
+    }
+}
+
+function showPostGameView(rankings) {
+    currentView = VIEWS.POST_GAME;
+    
+    // Hide other elements
+    const gameElements = ['game-grid', 'waiting-room'];
+    gameElements.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', true);
+    });
+    
+    // Show or create post-game view
+    let postGame = document.getElementById('post-game');
+    if (!postGame) {
+        postGame = createPostGameHTML();
+        document.body.appendChild(postGame);
+    }
+    
+    updatePostGameView(rankings);
+    postGame.classList.toggle('hidden', false);
+}
+
+function createWaitingRoomHTML() {
+    const waitingRoom = document.createElement('div');
+    waitingRoom.id = 'waiting-room';
+    waitingRoom.innerHTML = `
+        <div class="waiting-room-container">
+            <div class="room-header">
+                <h2 id="room-title">Room: Loading...</h2>
+                <div class="room-code">Code: <span id="room-code-display">${currentRoomId}</span></div>
+            </div>
+            
+            <div class="room-info">
+                <div class="info-item">
+                    <span class="info-label">Players:</span>
+                    <span id="player-count">0/8</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Duration:</span>
+                    <span id="game-duration">Free Play</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Host:</span>
+                    <span id="room-host">Loading...</span>
+                </div>
+                <div class="info-item" id="mid-game-joins-info" style="display: none;">
+                    <span class="info-label">Mid-Game Joins:</span>
+                    <span id="mid-game-joins-status">No</span>
+                </div>
+            </div>
+            
+            <div class="players-list">
+                <h3>Players in Room</h3>
+                <div id="players-container"></div>
+            </div>
+            
+            <div class="waiting-room-chat">
+                <h3>Room Chat</h3>
+                <div id="waiting-room-chat-messages" class="chat-messages"></div>
+                <div class="chat-input-container">
+                    <input type="text" id="waiting-room-chat-input" class="chat-input" placeholder="Type a message... (150 chars max)" maxlength="150">
+                    <button id="waiting-room-chat-send" class="btn btn-primary chat-send-btn">Send</button>
+                </div>
+                <div class="chat-counter">
+                    <span id="waiting-room-char-count">0</span>/150
+                </div>
+            </div>
+            
+            <div class="room-controls">
+                <button id="start-game-btn" class="btn btn-primary" style="display: none;">Start Game</button>
+                <button id="leave-room-btn" class="btn btn-secondary">Leave Room</button>
+            </div>
+            
+            <div id="countdown-display" class="countdown" style="display: none;">
+                <div class="countdown-text">Game starting in</div>
+                <div class="countdown-number">10</div>
+            </div>
+        </div>
+    `;
+    
+    // Add styles
+    const style = document.createElement('style');
+    style.textContent = `
+        #waiting-room {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: var(--primary-bg);
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .waiting-room-container {
+            background: var(--secondary-bg);
+            border-radius: 12px;
+            padding: 30px;
+            max-width: 600px;
+            width: 90%;
+            text-align: center;
+            border: 1px solid var(--border-color);
+        }
+        
+        .room-header h2 {
+            color: var(--text-primary);
+            margin-bottom: 10px;
+        }
+        
+        .room-code {
+            color: var(--text-muted);
+            font-size: 18px;
+            font-weight: bold;
+            margin-bottom: 20px;
+        }
+        
+        .room-info {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: var(--primary-bg);
+            border-radius: 8px;
+        }
+        
+        .info-item {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        
+        .info-label {
+            color: var(--text-muted);
+            font-size: 14px;
+        }
+        
+        .players-list h3 {
+            color: var(--text-primary);
+            margin-bottom: 15px;
+        }
+        
+        #players-container {
+            display: grid;
+            gap: 10px;
+            margin-bottom: 30px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        
+        .player-item {
+            background: var(--primary-bg);
+            padding: 12px;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        
+        .player-name {
+            color: var(--text-primary);
+            font-weight: 500;
+        }
+        
+        .player-host {
+            background: var(--accent-color);
+            color: white;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+        
+        .room-controls {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+        }
+        
+        .countdown {
+            margin-top: 20px;
+            padding: 20px;
+            background: var(--accent-color);
+            border-radius: 8px;
+            color: white;
+        }
+        
+        .countdown-text {
+            font-size: 18px;
+            margin-bottom: 10px;
+        }
+        
+        .countdown-number {
+            font-size: 48px;
+            font-weight: bold;
+        }
+        
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .btn-primary {
+            background: var(--accent-color);
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: var(--accent-hover);
+        }
+        
+        .btn-secondary {
+            background: var(--text-muted);
+            color: white;
+        }
+        
+        .btn-secondary:hover {
+            background: #666;
+        }
+        
+        /* Chat Styles */
+        .waiting-room-chat {
+            margin: 20px 0;
+            background: var(--primary-bg);
+            border-radius: 8px;
+            padding: 15px;
+            border: 1px solid var(--card-bg);
+        }
+        
+        .waiting-room-chat h3 {
+            margin: 0 0 15px 0;
+            color: var(--text-primary);
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .waiting-room-chat h3:before {
+            content: '💬';
+            font-size: 1.2rem;
+        }
+        
+        .chat-messages {
+            height: 200px;
+            overflow-y: auto;
+            background: var(--secondary-bg);
+            border: 1px solid var(--surface-bg);
+            border-radius: 6px;
+            padding: 10px;
+            margin-bottom: 10px;
+            scroll-behavior: smooth;
+        }
+        
+        .chat-message {
+            margin-bottom: 8px;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            word-wrap: break-word;
+            font-size: 0.85rem;
+        }
+        
+        .chat-message:last-child {
+            border-bottom: none;
+            margin-bottom: 0;
+        }
+        
+        .chat-message-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 2px;
+        }
+        
+        .chat-player-name {
+            font-weight: 600;
+            font-size: 0.8rem;
+        }
+        
+        .chat-timestamp {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+        }
+        
+        .chat-message-text {
+            color: var(--text-secondary);
+            line-height: 1.4;
+        }
+        
+        .chat-input-container {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 5px;
+        }
+        
+        .chat-input {
+            flex: 1;
+            padding: 8px 12px;
+            border: 1px solid var(--surface-bg);
+            border-radius: 6px;
+            background: var(--secondary-bg);
+            color: var(--text-primary);
+            font-size: 0.9rem;
+            transition: border-color 0.2s ease;
+        }
+        
+        .chat-input:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        }
+        
+        .chat-input::placeholder {
+            color: var(--text-muted);
+        }
+        
+        .chat-send-btn {
+            padding: 8px 16px;
+            font-size: 0.85rem;
+            min-width: 60px;
+        }
+        
+        .chat-counter {
+            text-align: right;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+        
+        .chat-counter.warning {
+            color: var(--accent-orange);
+        }
+        
+        .chat-counter.danger {
+            color: var(--accent-red);
+        }
+        
+        .chat-messages::-webkit-scrollbar {
+            width: 6px;
+        }
+        
+        .chat-messages::-webkit-scrollbar-track {
+            background: var(--primary-bg);
+            border-radius: 3px;
+        }
+        
+        .chat-messages::-webkit-scrollbar-thumb {
+            background: var(--surface-bg);
+            border-radius: 3px;
+        }
+        
+        .chat-messages::-webkit-scrollbar-thumb:hover {
+            background: var(--accent-blue);
+        }
+    `;
+    document.head.appendChild(style);
+    
+    // Add event listeners
+    const startGameBtn = waitingRoom.querySelector('#start-game-btn');
+    startGameBtn.addEventListener('click', () => {
+        socket.emit('requestStartGame');
+    });
+    addButtonSounds(startGameBtn, 'click', 1);
+
+    const leaveRoomBtn = waitingRoom.querySelector('#leave-room-btn');
+    leaveRoomBtn.addEventListener('click', () => {
+        window.location.href = '/';
+    });
+    addButtonSounds(leaveRoomBtn, 'click', 2);
+    
+    // Chat functionality
+    const chatInput = waitingRoom.querySelector('#waiting-room-chat-input');
+    const chatSendBtn = waitingRoom.querySelector('#waiting-room-chat-send');
+    const charCounter = waitingRoom.querySelector('#waiting-room-char-count');
+    
+    // Character counter
+    chatInput.addEventListener('input', () => {
+        const length = chatInput.value.length;
+        charCounter.textContent = length;
+        
+        // Update counter color based on length
+        charCounter.parentElement.classList.remove('warning', 'danger');
+        if (length > 120) {
+            charCounter.parentElement.classList.add('danger');
+        } else if (length > 100) {
+            charCounter.parentElement.classList.add('warning');
+        }
+    });
+    
+    // Send message function
+    function sendWaitingRoomMessage() {
+        const message = chatInput.value.trim();
+        if (message) {
+            socket.emit('sendChatMessage', { message });
+            chatInput.value = '';
+            charCounter.textContent = '0';
+            charCounter.parentElement.classList.remove('warning', 'danger');
+        }
+    }
+    
+    // Send button click
+    chatSendBtn.addEventListener('click', sendWaitingRoomMessage);
+    
+    // Enter key to send
+    chatInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            sendWaitingRoomMessage();
+        }
+    });
+    
+    // Request chat history when room is created
+    socket.emit('getChatHistory');
+    
+    return waitingRoom;
+}
+
+function createPostGameHTML() {
+    const postGame = document.createElement('div');
+    postGame.id = 'post-game';
+    postGame.innerHTML = `
+        <div class="post-game-container">
+            <h2>🏆 Game Over!</h2>
+            <div id="final-rankings" class="rankings"></div>
+            <div class="post-game-controls">
+                <button id="new-game-btn" class="btn btn-primary">Play Again</button>
+                <button id="home-btn" class="btn btn-secondary">Back to Lobby</button>
+            </div>
+        </div>
+    `;
+    
+    // Add event listeners
+    const newGameBtn = postGame.querySelector('#new-game-btn');
+    newGameBtn.addEventListener('click', () => {
+        window.location.reload();
+    });
+    addButtonSounds(newGameBtn, 'click', 3);
+    
+    const homeBtn = postGame.querySelector('#home-btn');
+    homeBtn.addEventListener('click', () => {
+        window.location.href = '/';
+    });
+    addButtonSounds(homeBtn, 'click', 4);
+    
+    return postGame;
+}
+
+function updateWaitingRoom() {
+    if (!roomInfo) return;
+    
+    // Ensure players array exists
+    if (!roomInfo.players) {
+        roomInfo.players = [];
+    }
+    
+    // Update room info
+    const roomTitle = document.getElementById('room-title');
+    if (roomTitle) {
+        roomTitle.textContent = `Room: ${roomInfo.name || 'Unknown'}`;
+    }
+    
+    const playerCount = document.getElementById('player-count');
+    if (playerCount) {
+        // Show slots instead of active players if game has started
+        if (roomInfo.gameStarted && roomInfo.totalSlots !== undefined) {
+            playerCount.textContent = `${roomInfo.totalSlots}/${roomInfo.maxPlayers || 8} slots taken`;
+        } else {
+            playerCount.textContent = `${roomInfo.players.length}/${roomInfo.maxPlayers || 8}`;
+        }
+    }
+    
+    const gameDuration = document.getElementById('game-duration');
+    if (gameDuration) {
+        gameDuration.textContent = roomInfo.duration === 0 ? 'Free Play' : formatDuration(roomInfo.duration);
+    }
+    
+    // Update mid-game joins info
+    const midGameJoinsInfo = document.getElementById('mid-game-joins-info');
+    const midGameJoinsStatus = document.getElementById('mid-game-joins-status');
+    if (midGameJoinsInfo && midGameJoinsStatus) {
+        midGameJoinsInfo.style.display = 'flex';
+        midGameJoinsStatus.textContent = roomInfo.allowMidGameJoins ? 'Yes' : 'No';
+        midGameJoinsStatus.style.color = roomInfo.allowMidGameJoins ? 'var(--success-color)' : 'var(--text-muted)';
+    }
+    
+    // Update players list
+    const playersContainer = document.getElementById('players-container');
+    if (playersContainer) {
+        playersContainer.innerHTML = roomInfo.players.map(player => `
+            <div class="player-item">
+                <span class="player-name">${player.displayName || player.name || 'Unknown'}</span>
+                ${player.isHost ? '<span class="player-host">HOST</span>' : ''}
+            </div>
+        `).join('');
+    }
+    
+    // Show start button for host
+    const startBtn = document.getElementById('start-game-btn');
+    if (startBtn) {
+        startBtn.style.display = isHost ? 'block' : 'none';
+    }
+    
+    // Update host display
+    const hostPlayer = roomInfo.players.find(p => p.isHost);
+    const hostDisplay = document.getElementById('room-host');
+    if (hostDisplay) {
+        hostDisplay.textContent = hostPlayer ? hostPlayer.displayName || hostPlayer.name : 'Unknown';
+    }
+}
+
+function updatePostGameView(rankings) {
+    const rankingsEl = document.getElementById('final-rankings');
+    if (rankingsEl && rankings) {
+        rankingsEl.innerHTML = rankings.map((player, index) => `
+            <div class="ranking-item ${player.playerId === myPlayerId ? 'my-ranking' : ''}">
+                <span class="rank">#${index + 1}</span>
+                <span class="player-name">${player.displayName || player.name || 'Unknown'}</span>
+                <span class="net-worth">$${player.netWorth.toLocaleString()}</span>
+            </div>
+        `).join('');
+    }
+}
+
+function formatDuration(seconds) {
+    if (seconds < 3600) {
+        return `${Math.floor(seconds / 60)} minutes`;
+    } else {
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        return minutes > 0 ? `${hours}h ${minutes}m` : `${hours} hour${hours > 1 ? 's' : ''}`;
+    }
+}
+
+
+// Extract room ID from URL and join room
+(function initializeRoom() {
+    const path = window.location.pathname;
+    const searchParams = new URLSearchParams(window.location.search);
+    const joinMatch = path.match(/\/join\/([A-Z0-9]{6})/);
+    const gameMatch = path.match(/\/game\/([A-Z0-9]{6})/);
+    const isTutorial = searchParams.get('tutorial') === 'true';
+
+    console.log('Room initialization:', {
+        path,
+        searchParams: Object.fromEntries(searchParams),
+        joinMatch,
+        gameMatch,
+        isTutorial
+    });
+
+    if (!joinMatch && !gameMatch) {
+        // Not on a room/game page, redirect to homepage
+        window.location.href = '/';
+        return;
+    }
+
+    if (joinMatch) {
+        currentRoomId = joinMatch[1];
+        console.log(`Joining room ${currentRoomId}, isTutorial: ${isTutorial}`);
+
+        // Join the room (tutorial rooms allow joining started games)
+        socket.emit('joinRoom', { roomId: currentRoomId, allowGameJoin: true });
+
+        // If this is a tutorial room, start tutorial after joining
+        if (isTutorial) {
+            console.log('Detected tutorial room, will start tutorial after joining');
+            // Store the tutorial flag for use after room join
+            window.isTutorialRoom = true;
+        }
+    } else if (gameMatch) {
+        currentRoomId = gameMatch[1];
+        // Join the game (allow started games)
+        socket.emit('joinRoom', { roomId: currentRoomId, allowGameJoin: true });
+    }
+})();
+
+// Handle room joining response
+socket.on('roomJoined', (payload) => {
+    currentState = payload.gameState;
+    gameStateUpdate(currentState);
+
+    roomInfo = payload.room;
+    console.log('Joined room:', roomInfo);
+    
+    // Now identify with persistent playerId
+    let pid = '';
+    let token = '';
+    let storedName = '';
+    try { pid = localStorage.getItem('minute_mogul_player_id') || ''; } catch (_) { pid = ''; }
+    try { token = localStorage.getItem('minute_mogul_auth') || ''; } catch (_) { token = ''; }
+    try { storedName = localStorage.getItem(NAME_STORAGE_KEY) || ''; } catch (_) { storedName = ''; }
+    socket.emit('identify', { playerId: pid, authToken: token, displayName: storedName });
+});
+
+// Handle successful identification
+socket.on('welcome', (payload) => {
+    myPlayerId = payload.playerId;
+    currentState = payload.state;
+    
+    // Merge roomInfo from welcome with existing roomInfo from roomJoined
+    if (roomInfo) {
+        roomInfo = { ...roomInfo, ...payload.roomInfo };
+    } else {
+        roomInfo = payload.roomInfo;
+    }
+    
+    // Ensure players array exists
+    if (!roomInfo.players) {
+        roomInfo.players = [];
+    }
+    
+    isHost = payload.roomInfo.isHost;
+    gameStarted = payload.roomInfo.gameStarted;
+    gameEnded = payload.roomInfo.gameEnded;
+
+    console.log('Room info:', {
+        isHost,
+        gameStarted,
+        gameEnded,
+        isTutorialRoom: payload.roomInfo.isTutorialRoom || window.isTutorialRoom
+    });
+    
+    // Store player info
+    try { localStorage.setItem('minute_mogul_player_id', payload.playerId); } catch (_) {}
+    if (payload.authToken) {
+        try { localStorage.setItem('minute_mogul_auth', payload.authToken); } catch (_) {}
+    }
+    
+    // Initialize tutorial system
+    initializeTutorial();
+
+    // Start tutorial if this is a tutorial room
+    if (window.isTutorialRoom) {
+        console.log('Starting tutorial for tutorial room');
+        // Small delay to ensure everything is initialized
+        setTimeout(() => {
+            socket.emit('startTutorial');
+        }, 100);
+        // Clear the flag after starting tutorial
+        delete window.isTutorialRoom;
+    }
+
+    // Show appropriate view
+    if (gameEnded) {
+        showGameEndView();
+    } else if (gameStarted) {
+        showGameView();
+        render(currentState);
+    } else {
+        showWaitingRoom();
+    }
+    
+    // Setup display name
+    setupDisplayName();
+});
+
+socket.on('actionError', (payload) => {
+	if (!payload || !payload.message) return;
+	// simple feedback; could be improved with toasts
+	if (payload.code === 'ROOM_NOT_FOUND' || payload.code === 'ROOM_FULL' || payload.code === 'GAME_STARTED' || payload.code === 'NOT_ORIGINAL_PLAYER') {
+		// Redirect to homepage with error
+		window.location.href = `/?error=${encodeURIComponent(payload.message)}`;
+	} else {
+		alert(payload.message);
+	}
+});
+
+// Room event handlers
+socket.on('playerJoined', (payload) => {
+    if (roomInfo) {
+        // Ensure players array exists
+        if (!roomInfo.players) {
+            roomInfo.players = [];
+        }
+        
+        // Check if player already exists to prevent duplicates
+        const existingPlayer = roomInfo.players.find(p => p.id === payload.player.id);
+        if (!existingPlayer) {
+            roomInfo.players.push(payload.player);
+            updateWaitingRoom();
+            Toast.show(`${payload.player.name} joined the room`, 'info');
+        }
+    }
+});
+
+socket.on('playerLeft', (payload) => {
+    if (roomInfo && roomInfo.players) {
+        roomInfo.players = roomInfo.players.filter(p => p.id !== payload.playerId);
+        updateWaitingRoom();
+        Toast.show('A player left the room', 'info');
+    }
+});
+
+socket.on('newHost', (payload) => {
+    if (roomInfo && roomInfo.players) {
+        // Update host status
+        roomInfo.players.forEach(p => {
+            p.isHost = p.id === payload.hostId;
+        });
+        isHost = payload.hostId === myPlayerId;
+        updateWaitingRoom();
+        
+        if (isHost) {
+            Toast.show('You are now the host!', 'info');
+        }
+    }
+});
+
+socket.on('gameStartingCountdown', (payload) => {
+    const countdown = document.getElementById('countdown-display');
+    if (countdown) {
+        countdown.style.display = 'block';
+        countdown.querySelector('.countdown-number').textContent = payload.seconds;
+        
+        if (payload.seconds <= 3) {
+            countdown.style.background = '#dc3545';
+        }
+    }
+});
+
+socket.on('countdownCancelled', () => {
+    const countdown = document.getElementById('countdown-display');
+    if (countdown) {
+        countdown.style.display = 'none';
+        countdown.style.background = 'var(--accent-color)';
+    }
+});
+
+socket.on('gameStarted', (payload) => {
+    currentState = payload.gameState;
+    
+    // Redirect to game URL if we're not already there
+    const path = window.location.pathname;
+    const isOnGameURL = path.match(/\/game\/([A-Z0-9]{6})/);
+    
+    if (!isOnGameURL && currentRoomId) {
+        // Redirect to the game URL
+        window.history.replaceState(null, '', `/game/${currentRoomId}`);
+    }
+    
+    showGameView();
+    render(currentState);
+    
+    // Initialize chat system for the game
+    setTimeout(initializeChatSystem, 100);
+    
+    Toast.show('Game started! Good luck!', 'success', { ttl: 4000 });
+});
+
+socket.on('gameOver', (payload) => {
+    gameEnded = true;
+    
+    // Show game end banner with winner information
+    showGameEndBanner(payload.rankings);
+    
+    // Disable all game interactions
+    disableGameInteractions();
+    
+    // Show post game view
+    showPostGameView(payload.rankings);
+    Toast.show('Game Over!', 'info', { ttl: 5000 });
+});
+
+// Marketplace functionality
+let marketplaceState = {
+    listings: [],
+    filters: {
+        homes: true,
+        stores: true,
+        workplaces: true,
+        empty: true,
+        showCityOwned: true
+    },
+    sortBy: 'value',
+    sellFilters: {
+        homes: true,
+        stores: true,
+        workplaces: true,
+        empty: true
+    },
+    sellSortBy: 'value',
+    activeTab: 'buy'
+};
+
+// Marketplace modal controls
+function setupMarketplaceControls() {
+    const openBtn = document.getElementById('open-marketplace');
+    const closeBtn = document.getElementById('close-marketplace');
+    const modal = document.getElementById('marketplace-modal');
+    
+    if (openBtn) {
+        openBtn.addEventListener('click', () => {
+            modal.style.display = 'flex';
+            audioManager.playSound('switch', 1);
+            refreshMarketplace();
+        });
+        addButtonSounds(openBtn, 'click', 5);
+    }
+    
+    if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+            modal.style.display = 'none';
+            audioManager.playSound('switch', 2);
+        });
+        addButtonSounds(closeBtn, 'click', 1);
+    }
+
+    // Close modal when clicking outside
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+            modal.style.display = 'none';
+            audioManager.playSound('switch', 3);
+        }
+    });
+    
+    // Setup tab switching
+    const buyTab = document.getElementById('buy-tab');
+    const sellTab = document.getElementById('sell-tab');
+    const buyContent = document.getElementById('buy-tab-content');
+    const sellContent = document.getElementById('sell-tab-content');
+    
+    if (buyTab && sellTab && buyContent && sellContent) {
+        buyTab.addEventListener('click', () => {
+            marketplaceState.activeTab = 'buy';
+            buyTab.classList.add('active');
+            sellTab.classList.remove('active');
+            buyContent.classList.add('active');
+            sellContent.classList.remove('active');
+            refreshMarketplace();
+        });
+        
+        sellTab.addEventListener('click', () => {
+            marketplaceState.activeTab = 'sell';
+            sellTab.classList.add('active');
+            buyTab.classList.remove('active');
+            sellContent.classList.add('active');
+            buyContent.classList.remove('active');
+            refreshSellMarketplace();
+        });
+    }
+    
+    // Setup buy tab filters
+    const filterInputs = [
+        'filter-homes', 'filter-stores', 'filter-workplaces', 
+        'filter-empty', 'show-city-owned'
+    ];
+    
+    filterInputs.forEach(id => {
+        const input = document.getElementById(id);
+        if (input) {
+            input.addEventListener('change', () => {
+                let filterKey;
+                if (id === 'show-city-owned') {
+                    filterKey = 'showCityOwned';
+                } else {
+                    filterKey = id.replace('filter-', '').replace('-', '');
+                }
+                marketplaceState.filters[filterKey] = input.checked;
+                refreshMarketplace();
+            });
+        }
+    });
+    
+    // Setup buy tab sort
+    const sortSelect = document.getElementById('marketplace-sort');
+    if (sortSelect) {
+        sortSelect.addEventListener('change', () => {
+            marketplaceState.sortBy = sortSelect.value;
+            refreshMarketplace();
+        });
+    }
+    
+    // Setup sell tab filters
+    const sellFilterInputs = [
+        'sell-filter-homes', 'sell-filter-stores', 'sell-filter-workplaces', 
+        'sell-filter-empty'
+    ];
+    
+    sellFilterInputs.forEach(id => {
+        const input = document.getElementById(id);
+        if (input) {
+            input.addEventListener('change', () => {
+                const filterKey = id.replace('sell-filter-', '');
+                marketplaceState.sellFilters[filterKey] = input.checked;
+                refreshSellMarketplace();
+            });
+        }
+    });
+    
+    // Setup sell tab sort
+    const sellSortSelect = document.getElementById('sell-marketplace-sort');
+    if (sellSortSelect) {
+        sellSortSelect.addEventListener('change', () => {
+            marketplaceState.sellSortBy = sellSortSelect.value;
+            refreshSellMarketplace();
+        });
+    }
+}
+
+// List property modal controls
+function setupListPropertyControls() {
+    const closeBtn = document.getElementById('close-list-property');
+    const modal = document.getElementById('list-property-modal');
+    const confirmBtn = document.getElementById('confirm-list-property');
+    
+    if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+            modal.style.display = 'none';
+        });
+    }
+    
+    if (modal) {
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                modal.style.display = 'none';
+            }
+        });
+    }
+    
+    if (confirmBtn) {
+        confirmBtn.addEventListener('click', () => {
+            const priceInput = document.getElementById('asking-price');
+            const price = parseInt(priceInput.value);
+            const tileId = confirmBtn.dataset.tileId;
+            
+            if (price > 0 && tileId) {
+                socket.emit('listProperty', { tileId, askingPrice: price });
+                modal.style.display = 'none';
+                Toast.show('Property listed for sale!', 'success');
+            }
+        });
+    }
+}
+
+function refreshMarketplace() {
+    if (!currentState) return;
+    
+    const listings = getMarketplaceListings();
+    const filteredListings = filterListings(listings);
+    const sortedListings = sortListings(filteredListings);
+    renderMarketplaceListings(sortedListings);
+}
+
+function getMarketplaceListings() {
+    const listings = [];
+    
+    // Add properties that are listed for sale OR available for purchase (city-owned properties, but exclude unowned empty tiles)
+    for (let r = 0; r < currentState.grid.length; r++) {
+        for (let c = 0; c < currentState.grid[r].length; c++) {
+            const tile = currentState.grid[r][c];
+            // Include: 1) Listed properties, 2) City-owned properties, 3) Unowned non-empty properties
+            // Exclude: Unowned empty tiles (unless they are listed)
+            const shouldInclude = tile && (
+                tile.isListed || 
+                (tile.ownerId === 'natural' && !['city_hall_construction', 'city_hall_tier_1', 'city_hall_tier_2', 'city_hall_tier_3', 'city_hall_tier_4', 'city_hall_tier_5'].includes(tile.type)) || 
+                (tile.ownerId === null && tile.type !== 'empty')
+            );
+            if (shouldInclude) {
+                // Calculate average daily profit for stores
+                let avgDailyProfit = null;
+                if (tile.type === 'store' && tile.earnHistory && tile.earnHistory.length > 0) {
+                    const totalProfit = tile.earnHistory.reduce((sum, val) => sum + (val || 0), 0);
+                    avgDailyProfit = Math.round(totalProfit / tile.earnHistory.length);
+                }
+                
+                const listing = {
+                    tileId: tile.id,
+                    type: tile.type,
+                    level: tile.level || 0,
+                    value: tile.value,
+                    rent: tile.rent || 0,
+                    markup: tile.markup || 0,
+                    avgDailyProfit: avgDailyProfit,
+                    ownerId: tile.ownerId,
+                    ownerName: getOwnerName(tile.ownerId),
+                    occupiedBy: tile.occupiedBy,
+                    closed: tile.closed || false,
+                    location: internalToUserTileId(tile.id),
+                    isListed: tile.isListed || false,
+                    askingPrice: tile.askingPrice || tile.value
+                };
+                listings.push(listing);
+            }
+        }
+    }
+    
+    return listings;
+}
+
+function getOwnerName(ownerId) {
+    if (ownerId === null) return 'Unowned';
+    if (ownerId === 'natural') return 'City';
+    if (currentState.players[ownerId]) {
+        return currentState.players[ownerId].name || `Player ${ownerId.slice(0, 4)}`;
+    }
+    return `Unknown ${ownerId.slice(0, 4)}`;
+}
+
+function filterListings(listings) {
+    return listings.filter(listing => {
+        // Type filters
+        if (!marketplaceState.filters.homes && listing.type === 'home') return false;
+        if (!marketplaceState.filters.stores && listing.type === 'store') return false;
+        if (!marketplaceState.filters.workplaces && listing.type === 'workplace') return false;
+        if (!marketplaceState.filters.empty && listing.type === 'empty') return false;
+        
+        // City-owned filter
+        if (!marketplaceState.filters.showCityOwned && listing.ownerId === 'natural') return false;
+        
+        return true;
+    });
+}
+
+function sortListings(listings) {
+    return listings.sort((a, b) => {
+        switch (marketplaceState.sortBy) {
+            case 'value':
+                return a.askingPrice - b.askingPrice;
+            case 'value-desc':
+                return b.askingPrice - a.askingPrice;
+            case 'type':
+                return a.type.localeCompare(b.type);
+            case 'level':
+                return b.level - a.level;
+            case 'location':
+                return a.location.localeCompare(b.location);
+            default:
+                return 0;
+        }
+    });
+}
+
+function renderMarketplaceListings(listings) {
+    const container = document.getElementById('marketplace-list');
+    if (!container) return;
+    
+    if (listings.length === 0) {
+        container.innerHTML = '<div class="no-listings">No properties match your filters</div>';
+        return;
+    }
+    
+    container.innerHTML = listings.map(listing => {
+        const isOwnedByMe = listing.ownerId === myPlayerId;
+        const canAfford = currentState.players[myPlayerId]?.cash >= listing.askingPrice;
+        
+        return `
+            <div class="property-listing">
+                <div class="property-info">
+                    <div class="property-title">
+                        ${getPropertyTypeIcon(listing.type)} ${listing.type.charAt(0).toUpperCase() + listing.type.slice(1)} 
+                        Level ${listing.level} ${listing.location}
+                    </div>
+                    <div class="property-details">
+                        Owner: ${listing.ownerName} | 
+                        ${listing.type === 'home' ? `Rent: $${listing.rent}` : ''}
+                        ${listing.type === 'store' ? `Markup: ${listing.markup}%` : ''}
+                        ${listing.type === 'store' && listing.avgDailyProfit !== null ? `| Avg Daily Profit: $${listing.avgDailyProfit}` : ''}
+                        ${listing.occupiedBy ? `| Occupied` : ''}
+                        ${listing.closed ? `| CLOSED` : ''}
+                    </div>
+                </div>
+                <div class="property-price">$${listing.askingPrice}</div>
+                <div class="property-actions">
+                    ${!isOwnedByMe ? `
+                        <button class="buy-listing-btn" 
+                                onclick="buyProperty('${listing.tileId}')"
+                                ${!canAfford ? 'disabled' : ''}>
+                            Buy
+                        </button>
+                    ` : ''}
+                    ${isOwnedByMe ? `
+                        ${listing.isListed ? `
+                            <button class="unlist-listing-btn" 
+                                    onclick="unlistProperty('${listing.tileId}')">
+                                Unlist
+                            </button>
+                        ` : `
+                            <button class="list-listing-btn" 
+                                    onclick="showListPropertyModal('${listing.tileId}')">
+                                List
+                            </button>
+                        `}
+                    ` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function getPropertyTypeIcon(type) {
+    const icons = {
+        home: '🏠',
+        store: '🏪',
+        workplace: '🏢',
+        empty: '🌱',
+        city_hall_construction: '🏗️',
+        city_hall_tier_1: '🏤',    // Foundation/early construction
+        city_hall_tier_2: '🏛️',   // Under construction
+        city_hall_tier_3: '🏛️',    // Small city hall
+        city_hall_tier_4: '🏛️',   // Grand city hall
+        city_hall_tier_5: '🏰',    // Majestic/fully developed city hall
+    };
+    return icons[type] || '📦';
+}
+
+function buyProperty(tileId) {
+    if (confirm('Are you sure you want to buy this property?')) {
+        socket.emit('buyPropertyFromMarketplace', { tileId });
+    }
+}
+
+function unlistProperty(tileId) {
+    socket.emit('unlistProperty', { tileId });
+    Toast.show('Property unlisted from marketplace', 'info');
+}
+
+function showListPropertyModal(tileId) {
+    const tile = getTileById(tileId);
+    if (!tile) return;
+    
+    const modal = document.getElementById('list-property-modal');
+    const detailsDiv = document.getElementById('list-property-details');
+    const priceInput = document.getElementById('asking-price');
+    const confirmBtn = document.getElementById('confirm-list-property');
+    
+    // Populate property details
+    detailsDiv.innerHTML = `
+        <div class="property-listing">
+            <div class="property-info">
+                <div class="property-title">
+                    ${getPropertyTypeIcon(tile.type)} ${tile.type.charAt(0).toUpperCase() + tile.type.slice(1)} 
+                    Level ${tile.level || 0} (${internalToUserTileId(tile.id)})
+                </div>
+                <div class="property-details">
+                    Current Value: $${tile.value} | 
+                    ${tile.type === 'home' ? `Rent: $${tile.rent || 0}` : ''}
+                    ${tile.type === 'store' ? `Markup: ${tile.markup || 0}%` : ''}
+                    ${tile.occupiedBy ? `| Occupied` : ''}
+                </div>
+            </div>
+        </div>
+    `;
+    
+    // Set default asking price to current value
+    priceInput.value = tile.value;
+    confirmBtn.dataset.tileId = tileId;
+    
+    modal.style.display = 'flex';
+}
+
+function getTileById(tileId) {
+    if (!currentState || !currentState.grid) return null;
+    
+    const [r, c] = tileId.split('-').map(n => parseInt(n));
+    return currentState.grid[r]?.[c] || null;
+}
+
+// Sell marketplace functionality
+function refreshSellMarketplace() {
+    if (!currentState) return;
+    
+    const listings = getPlayerProperties();
+    const filteredListings = filterSellListings(listings);
+    const sortedListings = sortSellListings(filteredListings);
+    renderSellMarketplaceListings(sortedListings);
+}
+
+function getPlayerProperties() {
+    const listings = [];
+    
+    // Add all properties owned by the current player
+    for (let r = 0; r < currentState.grid.length; r++) {
+        for (let c = 0; c < currentState.grid[r].length; c++) {
+            const tile = currentState.grid[r][c];
+            if (tile && tile.ownerId === myPlayerId) {
+                // Calculate average daily profit for stores
+                let avgDailyProfit = null;
+                if (tile.type === 'store' && tile.earnHistory && tile.earnHistory.length > 0) {
+                    const totalProfit = tile.earnHistory.reduce((sum, val) => sum + (val || 0), 0);
+                    avgDailyProfit = Math.round(totalProfit / tile.earnHistory.length);
+                }
+                
+                const listing = {
+                    tileId: tile.id,
+                    type: tile.type,
+                    level: tile.level || 0,
+                    value: tile.value,
+                    rent: tile.rent || 0,
+                    markup: tile.markup || 0,
+                    avgDailyProfit: avgDailyProfit,
+                    ownerId: tile.ownerId,
+                    ownerName: getOwnerName(tile.ownerId),
+                    occupiedBy: tile.occupiedBy,
+                    closed: tile.closed || false,
+                    location: internalToUserTileId(tile.id),
+                    isListed: tile.isListed || false,
+                    askingPrice: tile.askingPrice || tile.value
+                };
+                listings.push(listing);
+            }
+        }
+    }
+    
+    return listings;
+}
+
+function filterSellListings(listings) {
+    return listings.filter(listing => {
+        // Type filters
+        if (!marketplaceState.sellFilters.homes && listing.type === 'home') return false;
+        if (!marketplaceState.sellFilters.stores && listing.type === 'store') return false;
+        if (!marketplaceState.sellFilters.workplaces && listing.type === 'workplace') return false;
+        if (!marketplaceState.sellFilters.empty && listing.type === 'empty') return false;
+        
+        return true;
+    });
+}
+
+function sortSellListings(listings) {
+    return listings.sort((a, b) => {
+        switch (marketplaceState.sellSortBy) {
+            case 'value':
+                return a.value - b.value;
+            case 'value-desc':
+                return b.value - a.value;
+            case 'type':
+                return a.type.localeCompare(b.type);
+            case 'level':
+                return b.level - a.level;
+            case 'location':
+                return a.location.localeCompare(b.location);
+            default:
+                return 0;
+        }
+    });
+}
+
+function renderSellMarketplaceListings(listings) {
+    const container = document.getElementById('sell-marketplace-list');
+    if (!container) return;
+    
+    if (listings.length === 0) {
+        container.innerHTML = '<div class="no-listings">You don\'t own any properties matching your filters</div>';
+        return;
+    }
+    
+    container.innerHTML = listings.map(listing => {
+        return `
+            <div class="property-listing">
+                <div class="property-info">
+                    <div class="property-title">
+                        ${getPropertyTypeIcon(listing.type)} ${listing.type.charAt(0).toUpperCase() + listing.type.slice(1)} 
+                        Level ${listing.level} ${listing.location}
+                    </div>
+                    <div class="property-details">
+                        Value: $${listing.value} | 
+                        ${listing.type === 'home' ? `Rent: $${listing.rent}` : ''}
+                        ${listing.type === 'store' ? `Markup: ${listing.markup}%` : ''}
+                        ${listing.type === 'store' && listing.avgDailyProfit !== null ? `| Avg Daily Profit: $${listing.avgDailyProfit}` : ''}
+                        ${listing.occupiedBy ? `| Occupied` : ''}
+                        ${listing.closed ? `| CLOSED` : ''}
+                        ${listing.isListed ? `| Listed for $${listing.askingPrice}` : ''}
+                    </div>
+                </div>
+                <div class="property-price">$${listing.value}</div>
+                <div class="property-actions">
+                    ${listing.isListed ? `
+                        <button class="unlist-listing-btn" 
+                                onclick="unlistProperty('${listing.tileId}')">
+                            Unlist
+                        </button>
+                    ` : `
+                        <button class="list-listing-btn" 
+                                onclick="showListPropertyModal('${listing.tileId}')">
+                            List for Sale
+                        </button>
+                    `}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// Initialize marketplace when DOM is loaded
+document.addEventListener('DOMContentLoaded', () => {
+    setupMarketplaceControls();
+    setupListPropertyControls();
+    setupCityHallControls();
+});
+
+// ===== CITY HALL FUNCTIONALITY =====
+
+function setupCityHallControls() {
+    // Close City Hall modal
+    document.getElementById('close-city-hall').addEventListener('click', () => {
+        document.getElementById('city-hall-modal').style.display = 'none';
+    });
+
+    // Close dedication modal
+    document.getElementById('close-dedication').addEventListener('click', () => {
+        document.getElementById('dedication-modal').style.display = 'none';
+    });
+
+    // Close apartment modal
+    document.getElementById('close-apartment').addEventListener('click', () => {
+        document.getElementById('apartment-modal').style.display = 'none';
+    });
+
+    // Cancel dedication
+    document.getElementById('cancel-dedication').addEventListener('click', () => {
+        document.getElementById('dedication-modal').style.display = 'none';
+    });
+
+    // Confirm dedication
+    document.getElementById('confirm-dedication').addEventListener('click', () => {
+        const tileId = document.getElementById('confirm-dedication').dataset.tileId;
+        if (tileId) {
+            dedicateLandForCityHall(tileId);
+            document.getElementById('dedication-modal').style.display = 'none';
+        }
+    });
+
+    // Make contribution
+    document.getElementById('make-contribution').addEventListener('click', () => {
+        const amount = parseInt(document.getElementById('contribution-amount').value);
+        if (amount && amount > 0) {
+            contributeToCityHall(amount);
+            document.getElementById('contribution-amount').value = '';
+        } else {
+            Toast.show('Please enter a valid contribution amount', 'error');
+        }
+    });
+
+    // Close modals when clicking outside
+    document.getElementById('city-hall-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'city-hall-modal') {
+            document.getElementById('city-hall-modal').style.display = 'none';
+        }
+    });
+
+    document.getElementById('dedication-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'dedication-modal') {
+            document.getElementById('dedication-modal').style.display = 'none';
+        }
+    });
+
+    document.getElementById('apartment-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'apartment-modal') {
+            document.getElementById('apartment-modal').style.display = 'none';
+        }
+    });
+}
+
+function showDedicationModal(tileId) {
+    const tile = getTileById(tileId);
+    if (!tile) return;
+
+    const modal = document.getElementById('dedication-modal');
+    const tileInfoDiv = document.getElementById('dedication-tile-info');
+    const confirmBtn = document.getElementById('confirm-dedication');
+
+    // Play modal open sound
+    audioManager.playSound('switch', 5);
+
+    // Populate tile information
+    tileInfoDiv.innerHTML = `
+        <div class="property-info" style="margin-top: 16px; padding: 16px; background: var(--secondary-bg); border-radius: var(--radius-md);">
+            <div class="property-title">
+                ${getPropertyTypeIcon(tile.type)} ${tile.type.charAt(0).toUpperCase() + tile.type.slice(1)}
+                at ${internalToUserTileId(tile.id)}
+            </div>
+            <div class="property-details" style="margin-top: 8px; color: var(--text-muted);">
+                Current Value: $${tile.value}
+            </div>
+        </div>
+    `;
+
+    confirmBtn.dataset.tileId = tileId;
+    modal.style.display = 'flex';
+}
+
+function showCityHallModal() {
+    const modal = document.getElementById('city-hall-modal');
+
+    // Play modal open sound
+    audioManager.playSound('switch', 1);
+
+    // Request current status from server
+    socket.emit('getCityHallStatus');
+
+    modal.style.display = 'flex';
+}
+
+function dedicateLandForCityHall(tileId) {
+    socket.emit('dedicateLandForCityHall', { tileId });
+    // Show the City Hall modal after dedication
+    setTimeout(() => {
+        showCityHallModal();
+    }, 500);
+}
+
+function contributeToCityHall(amount) {
+    socket.emit('contributeToCityHall', { amount });
+    // Immediately request updated status to refresh the modal
+    setTimeout(() => {
+        socket.emit('getCityHallStatus');
+    }, 100);
+}
+
+function showApartmentModal(tileId) {
+    const tile = getTileById(tileId);
+    if (!tile || tile.type !== 'apartment') return;
+
+    const modal = document.getElementById('apartment-modal');
+    const detailsDiv = document.getElementById('apartment-details');
+    const unitsDiv = document.getElementById('apartment-units');
+
+    // Get proper owner name
+    let ownerLabel = 'Unowned';
+    if (tile.ownerId === 'natural') {
+        ownerLabel = 'City';
+    } else if (tile.ownerId && currentState.players[tile.ownerId]) {
+        const player = currentState.players[tile.ownerId];
+        ownerLabel = player.name || `Player ${tile.ownerId.slice(0, 4)}`;
+    } else if (tile.ownerId) {
+        ownerLabel = `Player ${tile.ownerId.slice(0, 4)}`;
+    }
+
+    // Build apartment details
+    let upgradeCost = Math.floor((tile.value || 0) * 0.8);
+    if (tile.type === 'apartment') {
+        //calculate special upgrade cost for apartments
+        let assessedValue = tile.value;
+        
+        switch (tile.level) {
+            case 1:
+                if (tile.value < 5000) assessedValue = 5000;
+                break;
+            case 2:
+                if (tile.value < 10000) assessedValue = 10000;
+                break;
+            case 3:
+                if (tile.value < 15000) assessedValue = 15000;
+                break;
+            case 4:
+                if (tile.value < 20000) assessedValue = 20000;
+                break;
+            case 5:
+                if (tile.value < 25000) assessedValue = 25000;
+                break;
+        }
+        
+        upgradeCost = Math.floor(assessedValue * 0.8);
+    }
+    const canUpgrade = tile.level < 5;
+
+    detailsDiv.innerHTML = `
+        <div class="property-info" style="margin-bottom: 20px; padding: 16px; background: var(--secondary-bg); border-radius: var(--radius-md);">
+            <div class="property-title">
+                ${getPropertyTypeIcon(tile.type)} Apartment Complex at ${internalToUserTileId(tile.id)}
+            </div>
+            <div class="property-details" style="margin-top: 12px;">
+                <div><strong>Owner:</strong> ${ownerLabel}</div>
+                <div><strong>Level:</strong> ${tile.level || 0}</div>
+                <div><strong>Current Value:</strong> $${tile.value}</div>
+                <div><strong>Occupancy:</strong> ${tile.units || 0} / ${tile.maxUnits || 0}</div>
+                <div><strong>Daily Maintenance:</strong> $${15 + ((tile.level || 1) * 20)}</div>
+            </div>
+            ${canUpgrade ? `
+                <div style="margin-top: 16px; padding: 12px; background: var(--primary-bg); border-radius: var(--radius-sm); border-left: 3px solid var(--accent-blue);">
+                    <div style="display: flex; align-items: center; justify-content: space-between;">
+                        <div>
+                            <strong>Upgrade to Level ${tile.level + 1}</strong>
+                            <div style="font-size: 0.9em; color: var(--text-muted); margin-top: 4px;">
+                                Adds 1 unit capacity • +$20 daily maintenance
+                            </div>
+                        </div>
+                        <button class="buy-button" onclick="upgradeApartment('${tile.id}')" style="background: var(--accent-blue);">
+                            Upgrade - $${upgradeCost}
+                        </button>
+                    </div>
+                </div>
+            ` : ''}
+        </div>
+    `;
+
+    // Build unit details with interactive controls
+    let unitsHtml = '';
+    if (tile.unitRents && tile.unitRents.length > 0) {
+        unitsHtml += '<h3 style="margin-top: 20px; color: var(--text-primary);">🏠 Apartment Units</h3>';
+        unitsHtml += '<div class="units-grid" style="display: grid; gap: 12px; margin-top: 12px;">';
+
+        tile.unitRents.forEach((rent, unitIndex) => {
+            const occupantId = tile.unitOccupants[unitIndex];
+            let tenantInfo = '';
+
+            if (occupantId && Array.isArray(currentState.citizens)) {
+                const citizen = currentState.citizens.find(c => c.id === occupantId);
+                if (citizen) {
+                    const spentAmount = citizen.dailySpent || 0;
+                    const allowanceAmount = citizen.dailyAllowance || 0;
+
+                    // Check for economic boom bonus
+                    let boomBonus = '';
+                    if (currentState.currentEvent && currentState.currentEvent.type === 'boom') {
+                        const totalSpendingPower = allowanceAmount + 10;
+                        boomBonus = `<div style="margin-top: 4px; font-size: 0.9em; color: var(--accent-gold);"><strong>Boom Bonus:</strong> +$10 <span style="color: var(--text-muted);">(total: $${totalSpendingPower})</span></div>`;
+                    }
+
+                    tenantInfo = `
+                        <div class="tenant-details" style="margin-top: 8px; padding: 8px; background: var(--primary-bg); border-radius: var(--radius-sm); border-left: 3px solid var(--success);">
+                            <div><strong>Citizen ID:</strong> ${citizen.id}</div>
+                            <div><strong>Daily Allowance:</strong> $${allowanceAmount}</div>
+                            ${boomBonus}
+                            <div><strong>Daily Spend:</strong> $${spentAmount} <span style="color: var(--text-muted); font-size: 0.85em;">(rent + shopping)</span></div>
+                        </div>
+                    `;
+                }
+            }
+
+            unitsHtml += `
+                <div class="unit-card" style="padding: 12px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: ${occupantId ? 'var(--success-bg)' : 'var(--secondary-bg)'};">
+                    <div class="unit-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <strong>Unit ${unitIndex + 1}</strong>
+                        <span class="unit-status" style="font-size: 0.9em; color: ${occupantId ? 'var(--success)' : 'var(--text-secondary)'};">${occupantId ? 'Occupied' : 'Vacant'}</span>
+                    </div>
+
+                    <div style="display: flex; align-items: center; margin-bottom: 8px;">
+                        <span style="min-width: 40px;"><strong>Rent:</strong></span>
+                        <input type="number" min="10" value="${rent}" style="width: 80px; margin-right: 6px;" id="rent-input-${tile.id}-${unitIndex}" />
+                        <button class="buy-button" style="padding: 4px 8px; font-size: 0.9em;" onclick="setApartmentUnitRent('${tile.id}', ${unitIndex})">Set</button>
+                    </div>
+
+                    ${tenantInfo}
+                </div>
+            `;
+        });
+
+        unitsHtml += '</div>';
+    }
+
+    unitsDiv.innerHTML = unitsHtml;
+    modal.style.display = 'flex';
+}
+
+function setApartmentUnitRent(tileId, unitIndex) {
+    const input = document.getElementById(`rent-input-${tileId}-${unitIndex}`);
+    if (!input) return;
+
+    const rent = Number(input.value);
+    if (!Number.isFinite(rent) || rent < 10) {
+        Toast.show('Rent must be at least $10', 'error');
+        return;
+    }
+
+    socket.emit('setApartmentUnitRent', { tileId, unitIndex, rent });
+    Toast.show(`Unit ${unitIndex + 1} rent set to $${rent}`, 'success');
+}
+
+function upgradeApartment(tileId) {
+    socket.emit('upgradeTile', { tileId });
+    Toast.show('Apartment upgrade initiated', 'success');
+}
+
+// Socket event handlers for City Hall
+socket.on('cityHallStatus', (status) => {
+    updateCityHallModal(status);
+});
+
+// Listen for game pause/unpause events
+socket.on('gamePaused', (data) => {
+    console.log('Game paused:', data.message);
+    Toast.show(data.message, 'warning', { ttl: 5000 });
+});
+
+socket.on('gameUnpaused', (data) => {
+    console.log('Game unpaused:', data.message);
+    Toast.show(data.message, 'success', { ttl: 3000 });
+});
+
+// Listen for successful City Hall actions
+const gameStateUpdate = (state) => {
+    // Check if game has ended (max days reached)
+    if (!gameEnded && state.maxDays && state.day >= state.maxDays) {
+        gameEnded = true;
+        // Show game end banner with current leaderboard
+        if (state.leaderboard && state.leaderboard.length > 0) {
+            showGameEndBanner(state.leaderboard);
+        }
+        // Disable all game interactions
+        disableGameInteractions();
+    }
+    
+    // If City Hall modal is open, refresh it with new data
+    const modal = document.getElementById('city-hall-modal');
+    if (modal && modal.style.display === 'flex') {
+        // Small delay to ensure state is fully updated
+        setTimeout(() => {
+            socket.emit('getCityHallStatus');
+        }, 50);
+    }
+    
+    // Continue with normal game state update
+    render(state);
+
+    // Resync countdown timer with new server state
+    if (countdownInterval) {
+        // Clear existing interval and restart to ensure immediate sync
+        clearInterval(countdownInterval);
+        countdownInterval = null;
+    }
+    startOrUpdateCountdown();
+
+    // Update earnings panel and other UI elements as before...
+    const panel = document.getElementById('earnings-panel');
+    if (panel && state.dailyEarnings) {
+        const me = myPlayerId && state.players[myPlayerId] ? state.players[myPlayerId] : null;
+        const e = me ? (state.dailyEarnings[me.id] || { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0, total: 0 }) : { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0, total: 0 };
+        const total = (e.rent || 0) + (e.storeProfit || 0) - (e.storeCosts || 0) - (e.homeCosts || 0);
+        
+        const totalEl = panel.querySelector('.earnings-total');
+        if (totalEl) {
+        	totalEl.textContent = `$${total}`;
+        }
+        
+        const earnRows = panel.querySelectorAll('.earn-row');
+        if (earnRows.length >= 4) {
+        	const rentValue = earnRows[0].querySelector('.earn-value');
+        	const profitValue = earnRows[2].querySelector('.earn-value');
+        	const storeCostsValue = earnRows[3].querySelector('.earn-value');
+        	const homeCostsValue = earnRows[1].querySelector('.earn-value');
+        	
+        	if (rentValue) rentValue.textContent = `$${e.rent || 0}`;
+        	if (profitValue) profitValue.textContent = `$${e.storeProfit || 0}`;
+        	if (storeCostsValue) storeCostsValue.textContent = `$${e.storeCosts || 0}`;
+        	if (homeCostsValue) homeCostsValue.textContent = `$${e.homeCosts || 0}`;
+        }
+    }
+    
+    // Update action log
+    const logList = document.getElementById('action-log-list');
+    if (logList && Array.isArray(state.actionLog)) {
+        const recent = state.actionLog.slice(0, 20);
+        logList.innerHTML = recent.map((entry) => {
+            const time = new Date(entry.at).toLocaleTimeString();
+            let desc = '';
+            
+            if (entry.type === 'city_hall_foundation') {
+                desc = `🏗️ ${getPlayerDisplayName(state, entry.playerId)} dedicated land for City Hall ($${entry.amount})`;
+            } else if (entry.type === 'city_hall_contribution') {
+                desc = `💰 ${getPlayerDisplayName(state, entry.playerId)} contributed $${entry.amount} to City Hall (+${entry.civicGain} civic)`;
+            } else if (entry.type === 'city_hall_tier_completed') {
+                desc = `🏛️ City Hall upgraded to Tier ${entry.tier}: ${entry.tierName}! (+${entry.citizenIncrease} citizens)`;
+            } else if (entry.type === 'buy') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} bought ${internalToUserTileId(entry.tileId)} for $${entry.amount}`;
+            } else if (entry.type === 'build') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} built ${entry.buildingType} on ${internalToUserTileId(entry.tileId)} ($${entry.amount})`;
+            } else if (entry.type === 'upgrade') {
+                const discount = entry.civicDiscount ? ` (${entry.civicDiscount}% civic discount)` : '';
+                desc = `${getPlayerDisplayName(state, entry.playerId)} upgraded ${internalToUserTileId(entry.tileId)} to Lv ${entry.level} ($${entry.amount}${discount})`;
+            } else if (entry.type === 'setRent') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} set rent on ${internalToUserTileId(entry.tileId)} to $${entry.rent}`;
+            } else if (entry.type === 'setMarkup') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} set markup on ${internalToUserTileId(entry.tileId)} to ${entry.markup}%`;
+            } else if (entry.type === 'marketplace_buy') {
+                desc = `${getPlayerDisplayName(state, entry.buyerId)} bought ${internalToUserTileId(entry.tileId)} from ${getPlayerDisplayName(state, entry.sellerId)} for $${entry.price}`;
+            } else if (entry.type === 'list_property') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} listed ${internalToUserTileId(entry.tileId)} for $${entry.price}`;
+            } else if (entry.type === 'unlist_property') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} unlisted ${internalToUserTileId(entry.tileId)}`;
+            } else if (entry.type === 'setApartmentRent') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} set apartment unit ${entry.unitIndex + 1} rent on ${internalToUserTileId(entry.tileId)} to $${entry.rent}`;
+            } else if (entry.type === 'reopen') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} reopened store on ${internalToUserTileId(entry.tileId)}`;
+            } else if (entry.type === 'demolish') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} demolished building on ${internalToUserTileId(entry.tileId)}`;
+            } else if (entry.type === 'sellToBank') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} sold ${internalToUserTileId(entry.tileId)} to bank (+$${entry.amount})`;
+            } else if (entry.type === 'rename') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} changed name to "${entry.name}"`;
+            } else if (entry.type === 'list') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} listed ${internalToUserTileId(entry.tileId)} for $${entry.askingPrice}`;
+            } else if (entry.type === 'unlist') {
+                desc = `${getPlayerDisplayName(state, entry.playerId)} unlisted ${internalToUserTileId(entry.tileId)}`;
+            } else if (entry.type === 'debug_money') {
+                desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: +$${entry.amount} cash`;
+            } else if (entry.type === 'debug_set_money') {
+                desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: set cash to $${entry.newAmount}`;
+            } else if (entry.type === 'debug_advance_day') {
+                desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: advanced to day ${entry.newDay}`;
+            } else if (entry.type === 'debug_civic_standing') {
+                desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: +${entry.amount} civic standing`;
+            } else if (entry.type === 'debug_spawn_citizens') {
+                desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: spawned ${entry.count} citizens`;
+            } else if (entry.type === 'event') {
+                if (entry.event === 'Economic Boom') {
+                    desc = `📈 Economic Boom begins! Citizens get +$10 spending money for ${entry.duration} days`;
+                } else if (entry.event === 'Recession') {
+                    desc = `📉 Recession begins! Rents increase by 20% and allowances decrease by $5 for ${entry.duration} days`;
+                } else if (entry.event === 'Gentrification Hotspot') {
+                    desc = `🏙️ Gentrification Hotspot appears in area ${entry.area}! Stores in this area get 50% profit boost for ${entry.duration} days`;
+                } else if (entry.event === 'Tax Day') {
+                    desc = `💰 Tax Day! All players lose ${entry.rate} of their cash to taxes`;
+                } else {
+                    desc = `🎭 ${entry.event} event ${entry.duration ? `for ${entry.duration} days` : ''}`;
+                }
+            } else {
+                desc = `${entry.type}: ${JSON.stringify(entry)}`;
+            }
+            
+            return `<li><span class="log-time">[${time}]</span> ${desc}</li>`;
+        }).join('');
+    }
+    
+    // Toasts for events and notable actions
+    if (Array.isArray(state.actionLog)) {
+        const last = state.actionLog[0];
+        if (last && Number.isFinite(last.at) && last.at > lastToastAtSeen) {
+            // Only emit toasts once per newest log entry
+            if (last.type === 'event') {
+                Toast.show(`Event: ${last.event}`, 'warning', { ttl: 3500 });
+            }
+            if (last.playerId === myPlayerId) {
+                if (last.type === 'buy') Toast.show(`Purchased ${internalToUserTileId(last.tileId)} (-$${last.amount})`, 'success', { ttl: 2500 });
+                if (last.type === 'demolish') Toast.show(`Demolished building on ${internalToUserTileId(last.tileId)}`, 'info', { ttl: 2500 });
+                if (last.type === 'sellToBank') Toast.show(`Sold ${internalToUserTileId(last.tileId)} to bank (+$${last.amount})`, 'info', { ttl: 2500 });
+                if (last.type === 'upgrade') {
+                    const discount = last.civicDiscount ? ` (${last.civicDiscount}% civic discount)` : '';
+                    Toast.show(`Upgraded ${internalToUserTileId(last.tileId)} (-$${last.amount}${discount})`, 'success', { ttl: 2500 });
+                }
+                if (last.type === 'list') Toast.show(`Listed ${internalToUserTileId(last.tileId)} for $${last.askingPrice}`, 'info', { ttl: 2500 });
+                if (last.type === 'unlist') Toast.show(`Unlisted ${internalToUserTileId(last.tileId)}`, 'info', { ttl: 2500 });
+                if (last.type === 'setRent') Toast.show(`Rent set on ${internalToUserTileId(last.tileId)} to $${last.rent}`, 'info', { ttl: 2000 });
+                if (last.type === 'setMarkup') Toast.show(`Markup set on ${internalToUserTileId(last.tileId)} to ${last.markup}%`, 'info', { ttl: 2000 });
+                if (last.type === 'city_hall_foundation') Toast.show(`🏗️ You dedicated land for City Hall! (+50 civic standing)`, 'success', { ttl: 4000 });
+                if (last.type === 'city_hall_contribution') Toast.show(`💰 Contributed $${last.amount} to City Hall (+${last.civicGain} civic standing)`, 'success', { ttl: 3000 });
+            }
+            if (last.type === 'marketplace_buy') {
+                if (last.buyerId === myPlayerId) {
+                    Toast.show(`Bought ${internalToUserTileId(last.tileId)} for $${last.price}`, 'success', { ttl: 3000 });
+                } else if (last.sellerId === myPlayerId) {
+                    Toast.show(`Sold ${internalToUserTileId(last.tileId)} for $${last.price}`, 'success', { ttl: 3000 });
+                }
+            }
+            if (last.type === 'city_hall_tier_completed') {
+                Toast.show(`🏛️ City Hall upgraded to ${last.tierName}! (+${last.citizenIncrease} citizens)`, 'success', { ttl: 5000 });
+            }
+            lastToastAtSeen = last.at;
+        }
+    }
+    
+    // Update leaderboard
+    const lb = document.getElementById('leaderboard-list');
+    if (lb && Array.isArray(state.leaderboard)) {
+        lb.innerHTML = '';
+        state.leaderboard.forEach((row, idx) => {
+            const div = document.createElement('div');
+            div.className = 'row';
+            const p = state.players[row.playerId];
+            const who = p ? (p.name || row.playerId) : row.playerId;
+            const playerColor = p ? p.color : '#888888';
+            
+            // Create player name span with color
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = `${idx + 1}. ${who}`;
+            nameSpan.style.color = playerColor;
+            nameSpan.style.fontWeight = '600';
+            
+            // Create net worth span
+            const netWorthSpan = document.createElement('span');
+            netWorthSpan.textContent = `$${row.netWorth}`;
+            
+            div.appendChild(nameSpan);
+            div.appendChild(netWorthSpan);
+            lb.appendChild(div);
+        });
+    }
+
+    // Live-update tooltip contents if hovering or sticky
+    const tooltip = document.getElementById('tile-tooltip');
+    if (tooltip && tooltip.getAttribute('aria-hidden') === 'false' && !tooltipInputsActive) {
+        // find current tile to refresh
+        let tileToShow = null;
+        if (stickyTileId) {
+            // find tile by id
+            for (let r = 0; r < state.grid.length && !tileToShow; r += 1) {
+                for (let c = 0; c < state.grid[r].length && !tileToShow; c += 1) {
+                    if (state.grid[r][c].id === stickyTileId) tileToShow = state.grid[r][c];
+                }
+            }
+            if (tileToShow) showTileTooltip(state, tileToShow, lastMouseX, lastMouseY, true);
+        } else if (hoverTileId) {
+            for (let r = 0; r < state.grid.length && !tileToShow; r += 1) {
+                for (let c = 0; c < state.grid[r].length && !tileToShow; c += 1) {
+                    if (state.grid[r][c].id === hoverTileId) tileToShow = state.grid[r][c];
+                }
+            }
+            if (tileToShow) showTileTooltip(state, tileToShow, lastMouseX, lastMouseY, false);
+            else hideTooltipIfNotSticky();
+        } else {
+            hideTooltipIfNotSticky();
+        }
+    }
+}
+
+socket.on('gameStateUpdate', gameStateUpdate);
+
+function updateCityHallModal(status) {
+    const statusDiv = document.getElementById('city-hall-status');
+    const contributionSection = document.getElementById('contribution-section');
+    const contributorsDiv = document.getElementById('contributors-leaderboard');
+    const tiersDiv = document.getElementById('city-hall-tiers');
+
+    // Update status section
+    if (status.status === 'none') {
+        statusDiv.innerHTML = `
+            <div class="city-hall-status">
+                <h3>🏗️ No City Hall Project</h3>
+                <p>The city is waiting for a generous citizen to dedicate land for a City Hall!</p>
+                <p>Find an empty tile you own and select "Dedicate Land for City Hall" to start this community project.</p>
+            </div>
+        `;
+        contributionSection.style.display = 'none';
+    } else {
+        const isCompleted = status.status === 'completed';
+        const progressPercent = isCompleted ? 100 : status.percentComplete;
+        
+        statusDiv.innerHTML = `
+            <div class="city-hall-status">
+                <h3>${isCompleted ? '🏛️ City Hall Complete!' : '🏗️ ' + status.message.split(' - ')[0]}</h3>
+                <div class="city-hall-progress">
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: ${progressPercent}%"></div>
+                    </div>
+                    <div class="progress-text">
+                        ${isCompleted ? 'Construction Complete!' : `$${status.progress.toLocaleString()} / $${status.goal.toLocaleString()} (${progressPercent}%)`}
+                    </div>
+                </div>
+                <p>Current Citizen Cap: ${currentState?.marketConditions?.totalCitizens || 30}</p>
+            </div>
+        `;
+        contributionSection.style.display = isCompleted ? 'none' : 'block';
+    }
+
+    // Update contributors leaderboard
+    if (status.contributors && status.contributors.length > 0) {
+        contributorsDiv.innerHTML = status.contributors.map((contributor, index) => `
+            <div class="contributor-item">
+                <div class="contributor-rank">#${index + 1}</div>
+                <div class="contributor-name">${contributor.playerName}</div>
+                <div class="contributor-amount">$${contributor.totalContributed.toLocaleString()}</div>
+                <div class="contributor-civic">${contributor.civicStanding} civic</div>
+            </div>
+        `).join('');
+    } else {
+        contributorsDiv.innerHTML = '<p style="text-align: center; color: var(--text-muted);">No contributions yet</p>';
+    }
+
+    // Update tiers section
+    if (status.tiers) {
+        tiersDiv.innerHTML = status.tiers.map(tier => {
+            const isCompleted = status.currentTier >= tier.id;
+            const isCurrent = !isCompleted && status.currentTier === tier.id - 1;
+            
+            let tierClass = '';
+            let tierStatus = '';
+            
+            if (isCompleted) {
+                tierClass = 'completed';
+                tierStatus = '✅ Completed';
+            } else if (isCurrent) {
+                tierClass = 'current';
+                tierStatus = '🔄 In Progress';
+            } else {
+                tierStatus = '⏳ Pending';
+            }
+
+            return `
+                <div class="tier-item ${tierClass}">
+                    <div class="tier-info">
+                        <div class="tier-name">Tier ${tier.id}: ${tier.name}</div>
+                        <div class="tier-goal">Goal: $${tier.goal.toLocaleString()}</div>
+                    </div>
+                    <div>
+                        <div class="tier-reward">+${tier.citizenIncrease} Citizens</div>
+                        <div class="tier-status">${tierStatus}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+}
+
+// Add City Hall options to tile tooltip
+function getCityHallTooltipOptions(tile) {
+    if (!tile || !currentState) return '';
+
+    // Check if City Hall already exists
+    const cityHallExists = currentState.cityHall && currentState.cityHall.exists;
+
+    // For City Hall tiles, show status and contribute option
+    if (tile.type && tile.type.startsWith('city_hall')) {
+        return `
+            <button class="buy-button" onclick="showCityHallModal()">
+                🏛️ View City Hall
+            </button>
+        `;
+    }
+
+    // For owned empty tiles, show dedication option (if no City Hall exists)
+    if (!cityHallExists && tile.ownerId === myPlayerId && tile.type === 'empty') {
+        return `
+            <button class="buy-button" onclick="showDedicationModal('${tile.id}')" style="background: var(--accent-purple);">
+                🏗️ Dedicate for City Hall
+            </button>
+        `;
+    }
+
+    return '';
+}
+
+// Update the existing tile rendering to include City Hall tiles
+function getCityHallTileDisplay(tile) {
+    if (!tile.type || !tile.type.startsWith('city_hall')) return '';
+
+    if (tile.type === 'city_hall_construction') {
+        return '🏗️'; // Construction site
+    } else if (tile.type.startsWith('city_hall_tier_')) {
+        const tier = tile.type.split('_')[3];
+        return tier === '5' ? '🏛️' : '🏢'; // Full City Hall for tier 5, building for others
+    }
+    
+    return '🏛️';
+}
+
+// Add civic standing display to player info
+function updatePlayerInfoWithCivicStanding() {
+    if (!currentState || !myPlayerId || !currentState.players[myPlayerId]) return;
+
+    const player = currentState.players[myPlayerId];
+    const civicStanding = player.civicStanding || 0;
+
+    // Find player cash display and add civic standing
+    const cashDisplay = document.querySelector('.player-cash');
+    if (cashDisplay && civicStanding > 0) {
+        // Check if civic standing display already exists
+        let civicDisplay = document.querySelector('.civic-standing-display');
+        if (!civicDisplay) {
+            civicDisplay = document.createElement('div');
+            civicDisplay.className = 'civic-standing-display';
+            cashDisplay.parentNode.insertBefore(civicDisplay, cashDisplay.nextSibling);
+        }
+        civicDisplay.innerHTML = `⭐ ${civicStanding} Civic Standing`;
+    }
+}
+
+function showGameEndBanner(rankings) {
+    const banner = document.getElementById('event-banner');
+    if (!banner || !rankings || rankings.length === 0) return;
+    
+    const winner = rankings[0];
+    const winnerName = winner.playerName || `Player ${winner.playerId.slice(-4)}`;
+    const winnerNetWorth = winner.netWorth || 0;
+    
+    banner.innerHTML = `
+        <div class="game-end-banner">
+            <div class="game-end-icon">🏆</div>
+            <div class="game-end-content">
+                <div class="game-end-title">GAME OVER!</div>
+                <div class="game-end-winner">Winner: ${winnerName} ($${winnerNetWorth.toLocaleString()})</div>
+            </div>
+        </div>
+    `;
+    
+    // Add special styling for game end banner
+    banner.classList.add('game-ended');
+}
+
+function disableGameInteractions() {
+    // Disable all tile interactions by adding a game-ended class to the grid
+    const gameGrid = document.getElementById('game-grid');
+    if (gameGrid) {
+        gameGrid.classList.add('game-ended');
+    }
+    
+    // Disable marketplace button
+    const marketplaceBtn = document.getElementById('open-marketplace');
+    if (marketplaceBtn) {
+        marketplaceBtn.disabled = true;
+        marketplaceBtn.classList.add('disabled');
+    }
+    
+    // Disable display name input
+    const nameInput = document.getElementById('display-name-input');
+    const nameSaveBtn = document.getElementById('display-name-save');
+    if (nameInput) nameInput.disabled = true;
+    if (nameSaveBtn) nameSaveBtn.disabled = true;
+    
+    // Hide tooltip and inspector
+    const tooltip = document.getElementById('tile-tooltip');
+    const inspector = document.getElementById('tile-inspector');
+    if (tooltip) {
+        tooltip.style.display = 'none';
+        tooltip.setAttribute('aria-hidden', 'true');
+    }
+    if (inspector) {
+        inspector.style.display = 'none';
+    }
+    
+    // Clear any sticky tile selection
+    stickyTileId = null;
+    hoverTileId = null;
+}
+
+// ===== CHAT SYSTEM =====
+
+// Chat system variables
+let currentPlayerId = null;
+let chatHistory = [];
+
+// Initialize chat system
+function initializeChatSystem() {
+    // Setup game chat (sidebar)
+    const gameChatInput = document.getElementById('game-chat-input');
+    const gameChatSendBtn = document.getElementById('game-chat-send');
+    const gameCharCounter = document.getElementById('game-char-count');
+    
+    if (gameChatInput && gameChatSendBtn && gameCharCounter) {
+        setupChatInput(gameChatInput, gameChatSendBtn, gameCharCounter, 'game');
+    }
+    
+    // Request chat history when initializing
+    socket.emit('getChatHistory');
+}
+
+// Setup chat input functionality
+function setupChatInput(input, sendBtn, charCounter, type) {
+    // Character counter
+    input.addEventListener('input', () => {
+        const length = input.value.length;
+        charCounter.textContent = length;
+        
+        // Update counter color based on length
+        const counterContainer = charCounter.parentElement;
+        counterContainer.classList.remove('warning', 'danger');
+        if (length > 120) {
+            counterContainer.classList.add('danger');
+        } else if (length > 100) {
+            counterContainer.classList.add('warning');
+        }
+    });
+    
+    // Send message function
+    function sendMessage() {
+        const message = input.value.trim();
+        if (message) {
+            socket.emit('sendChatMessage', { message });
+            input.value = '';
+            charCounter.textContent = '0';
+            charCounter.parentElement.classList.remove('warning', 'danger');
+        }
+    }
+    
+    // Send button click
+    sendBtn.addEventListener('click', sendMessage);
+    
+    // Enter key to send
+    input.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            sendMessage();
+        }
+    });
+}
+
+// Format timestamp for chat messages
+function formatChatTimestamp(timestamp) {
+    const date = new Date(timestamp);
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+// Create chat message HTML
+function createChatMessageHTML(message, isOwnMessage = false) {
+    const messageDiv = document.createElement('div');
+    messageDiv.className = `chat-message${isOwnMessage ? ' own-message' : ''}`;
+    messageDiv.innerHTML = `
+        <div class="chat-message-header">
+            <span class="chat-player-name" style="color: ${message.playerColor || '#ffffff'}">${message.playerName}</span>
+            <span class="chat-timestamp">${formatChatTimestamp(message.timestamp)}</span>
+        </div>
+        <div class="chat-message-text">${message.message}</div>
+    `;
+    return messageDiv;
+}
+
+// Add message to chat container
+function addMessageToChat(message, containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    
+    const isOwnMessage = currentPlayerId && message.playerId === currentPlayerId;
+    const messageElement = createChatMessageHTML(message, isOwnMessage);
+    
+    container.appendChild(messageElement);
+    
+    // Auto-scroll to bottom
+    container.scrollTop = container.scrollHeight;
+    
+    // Keep only last 50 messages to prevent memory issues
+    while (container.children.length > 50) {
+        container.removeChild(container.firstChild);
+    }
+}
+
+// Display chat history
+function displayChatHistory(messages) {
+    chatHistory = messages;
+    
+    // Clear existing messages
+    const gameMessages = document.getElementById('game-chat-messages');
+    const waitingMessages = document.getElementById('waiting-room-chat-messages');
+    
+    if (gameMessages) gameMessages.innerHTML = '';
+    if (waitingMessages) waitingMessages.innerHTML = '';
+    
+    // Add all messages to appropriate containers
+    messages.forEach(message => {
+        if (gameMessages) {
+            addMessageToChat(message, 'game-chat-messages');
+        }
+        if (waitingMessages) {
+            addMessageToChat(message, 'waiting-room-chat-messages');
+        }
+    });
+}
+
+// Socket event listeners for chat
+socket.on('chatMessage', (message) => {
+    // Add message to chat history
+    chatHistory.push(message);
+    
+    // Add to both waiting room and game chat if they exist
+    addMessageToChat(message, 'game-chat-messages');
+    addMessageToChat(message, 'waiting-room-chat-messages');
+});
+
+socket.on('chatHistory', (data) => {
+    displayChatHistory(data.messages || []);
+});
+
+// Update current player ID when we receive welcome message
+socket.on('welcome', (payload) => {
+    currentPlayerId = payload.playerId;
+    // Initialize chat after we know our player ID
+    setTimeout(initializeChatSystem, 100);
+});
+
+// Make functions available globally for onclick handlers
+window.buyProperty = buyProperty;
+window.unlistProperty = unlistProperty;
+window.showListPropertyModal = showListPropertyModal;
+window.upgradeApartment = upgradeApartment;
+window.setApartmentUnitRent = setApartmentUnitRent;
+window.showApartmentModal = showApartmentModal;
+window.showCityHallModal = showCityHallModal;
+window.showDedicationModal = showDedicationModal;
+
+// Initialize chat when page loads
+document.addEventListener('DOMContentLoaded', () => {
+    // Small delay to ensure DOM is fully loaded
+    setTimeout(() => {
+        if (currentView === VIEWS.GAME) {
+            initializeChatSystem();
+        }
+    }, 500);
+});

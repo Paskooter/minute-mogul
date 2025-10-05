@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+	<!-- OpenGraph Meta Tags -->
+	<meta property="og:title" content="Minute Mogul - Real-time Multiplayer Economic Simulation Game">
+	<meta property="og:description" content="It's a real-time, session-based .io tycoon game. You and up to 7 other players compete on a grid to build the most profitable city. You manage a micro-economy of AI citizens, using strategic builds and market influence to out-earn your rivals before the time runs out. It's all about rapid growth and smart, tactical plays.">
+	<meta property="og:type" content="website">
+	<meta property="og:url" content="/">
+
+	<title>Minute Mogul</title>
+	<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+	<div id="app">
+		<header class="game-header">
+			<div class="header-brand">
+				<h1 class="game-title">
+					<span class="title-icon">🏢</span>
+					Minute Mogul
+					<span class="title-subtitle">Real Estate Empire</span>
+				</h1>
+			</div>
+			<div class="header-stats">
+				<div class="stat-card" id="info-panel">
+					<div class="stat-label">Day</div>
+					<div class="stat-value">1</div>
+				</div>
+				<div class="stat-card cash-card">
+					<div class="stat-label">My Cash</div>
+					<div class="stat-value" id="cash-value">$0</div>
+				</div>
+				<div class="stat-card tiles-card">
+					<div class="stat-label">Tiles Owned</div>
+					<div class="stat-value" id="tiles-owned-value">0</div>
+				</div>
+				<div class="stat-card networth-card">
+					<div class="stat-label">Net Worth</div>
+					<div class="stat-value" id="networth-value">$0</div>
+				</div>
+			</div>
+			<div class="header-timer">
+				<div id="timer" class="timer-display">
+					<div class="timer-label">Next Day</div>
+					<div class="timer-value">60s</div>
+				</div>
+			</div>
+		</header>
+		<div id="event-banner" aria-live="polite"></div>
+		<main class="game-main">
+			<section class="game-board-section">
+				<div id="game-container" class="game-board-container">
+					<div id="game-board">
+						<div class="grid-labels column-labels">
+							<div class="grid-label">A</div>
+							<div class="grid-label">B</div>
+							<div class="grid-label">C</div>
+							<div class="grid-label">D</div>
+							<div class="grid-label">E</div>
+							<div class="grid-label">F</div>
+							<div class="grid-label">G</div>
+							<div class="grid-label">H</div>
+							<div class="grid-label">I</div>
+							<div class="grid-label">J</div>
+						</div>
+						<div class="grid-labels row-labels">
+							<div class="grid-label">1</div>
+							<div class="grid-label">2</div>
+							<div class="grid-label">3</div>
+							<div class="grid-label">4</div>
+							<div class="grid-label">5</div>
+							<div class="grid-label">6</div>
+							<div class="grid-label">7</div>
+							<div class="grid-label">8</div>
+							<div class="grid-label">9</div>
+							<div class="grid-label">10</div>
+						</div>
+						<div id="game-grid" aria-label="game grid" role="grid"></div>
+					</div>
+				</div>
+				<div id="tile-inspector" class="tile-inspector-panel" style="display: none;">
+					<div class="inspector-header">
+						<h3>Property Inspector</h3>
+					</div>
+					<div class="inspector-content">Click a tile to inspect</div>
+				</div>
+			</section>
+			<aside id="sidebar" class="game-sidebar">
+				<div class="sidebar-column sidebar-left">
+					<div class="sidebar-section leaderboard-section">
+						<div class="section-header">
+							<h3>🏆 Leaderboard</h3>
+						</div>
+						<div id="leaderboard-list" class="leaderboard-content"></div>
+					</div>
+
+					<div class="sidebar-section earnings-section">
+						<div class="section-header">
+							<h3>💰 Today's Earnings</h3>
+						</div>
+						<div id="earnings-panel" class="earnings-content">
+							<div class="earnings-total">$0</div>
+							<div class="earnings-breakdown">
+								<div class="earn-row">
+									<span class="earn-label">Rent Income</span>
+									<span class="earn-value positive">$0</span>
+								</div>
+								<div class="earn-row">
+									<span class="earn-label">Home Maintenance</span>
+									<span class="earn-value negative">$0</span>
+								</div>
+								<div class="earn-row">
+									<span class="earn-label">Store Revenue</span>
+									<span class="earn-value positive">$0</span>
+								</div>
+								<div class="earn-row">
+									<span class="earn-label">Store Costs</span>
+									<span class="earn-value negative">$0</span>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<div class="sidebar-section market-section">
+						<div class="section-header">
+							<h3>📊 Market Conditions</h3>
+						</div>
+						<div id="market-conditions" class="market-content">
+							<div id="housing-status" class="market-row">
+								<span class="market-label">🏠 Housing</span>
+								<span class="market-status">Normal</span>
+							</div>
+							<div id="retail-status" class="market-row">
+								<span class="market-label">🏪 Retail</span>
+								<span class="market-status">Normal</span>
+							</div>
+							<div id="homeless-count" class="market-row">
+								<span class="market-label">🏃 Homeless</span>
+								<span class="market-count">0</span>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<div class="sidebar-column sidebar-right">
+					<div class="sidebar-section profile-section">
+						<div class="section-header">
+							<h3>👤 Player Profile</h3>
+						</div>
+						<div id="name-form" class="profile-form">
+							<label class="form-label">Display Name</label>
+							<div class="input-group">
+								<input id="display-name-input" maxlength="24" class="form-input" placeholder="Enter your name" />
+								<button id="display-name-save" class="btn btn-primary">Save</button>
+							</div>
+						</div>
+					</div>
+
+					<div class="sidebar-section chat-section">
+						<div class="section-header">
+							<h3>💬 Room Chat</h3>
+						</div>
+						<div class="chat-content">
+							<div id="game-chat-messages" class="chat-messages"></div>
+							<div class="chat-input-container">
+								<input type="text" id="game-chat-input" class="chat-input" placeholder="Type a message... (150 chars max)" maxlength="150">
+								<button id="game-chat-send" class="btn btn-primary chat-send-btn">Send</button>
+							</div>
+							<div class="chat-counter">
+								<span id="game-char-count">0</span>/150
+							</div>
+						</div>
+					</div>
+
+					<div class="sidebar-section marketplace-section">
+						<div id="marketplace-button">
+							<button id="open-marketplace" class="btn btn-marketplace">
+								<span class="btn-icon">🏪</span>
+								<span class="btn-text">Property Marketplace</span>
+							</button>
+						</div>
+					</div>
+
+					<div class="sidebar-section activity-section">
+						<div class="section-header">
+							<h3>📝 Activity Log</h3>
+						</div>
+						<div id="action-log" class="activity-content">
+							<div id="action-log-list" class="activity-list"></div>
+						</div>
+					</div>
+				</div>
+			</aside>
+		</main>
+		<div id="tile-tooltip" class="tooltip" aria-hidden="true"></div>
+
+		<!-- Tutorial Overlay -->
+		<div id="tutorial-overlay" class="tutorial-overlay" style="display: none;" aria-hidden="true">
+			<div class="tutorial-panel">
+				<div class="tutorial-header">
+					<h2>🎓 Tutorial</h2>
+					<button id="tutorial-close" class="tutorial-close-btn">&times;</button>
+				</div>
+				<div class="tutorial-content">
+					<div class="tutorial-guidance">
+						<div id="tutorial-text" class="tutorial-text"></div>
+					</div>
+					<div class="tutorial-progress">
+						<div class="progress-bar">
+							<div id="tutorial-progress-fill" class="progress-fill"></div>
+						</div>
+						<div id="tutorial-progress-text" class="progress-text">Step 1 of 4</div>
+					</div>
+					<div class="tutorial-actions">
+						<button id="tutorial-next" class="btn btn-primary" style="display: none;">Continue</button>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Property Marketplace Modal -->
+	<div id="marketplace-modal" class="modal" style="display: none;">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h2>Property Marketplace</h2>
+				<button id="close-marketplace" class="close-button">&times;</button>
+			</div>
+			<div class="modal-body">
+				<!-- Tab Navigation -->
+				<div class="marketplace-tabs">
+					<button id="buy-tab" class="tab-button active">Buy Properties</button>
+					<button id="sell-tab" class="tab-button">Sell Properties</button>
+				</div>
+				
+				<!-- Buy Tab Content -->
+				<div id="buy-tab-content" class="tab-content active">
+					<div class="marketplace-controls">
+						<div class="filter-section">
+							<label>
+								<input type="checkbox" id="filter-homes" checked> Homes
+							</label>
+							<label>
+								<input type="checkbox" id="filter-stores" checked> Stores
+							</label>
+							<label>
+								<input type="checkbox" id="filter-workplaces" checked> Workplaces
+							</label>
+							<label>
+								<input type="checkbox" id="filter-empty" checked> Empty Land
+							</label>
+							<label>
+								<input type="checkbox" id="show-city-owned" checked> City-Owned
+							</label>
+						</div>
+						<div class="sort-section">
+							<label>Sort by:
+								<select id="marketplace-sort">
+									<option value="value">Price (Low to High)</option>
+									<option value="value-desc">Price (High to Low)</option>
+									<option value="type">Property Type</option>
+									<option value="level">Level</option>
+									<option value="location">Location</option>
+								</select>
+							</label>
+						</div>
+					</div>
+					<div id="marketplace-list" class="marketplace-list">
+						<!-- Property listings will be populated here -->
+					</div>
+				</div>
+				
+				<!-- Sell Tab Content -->
+				<div id="sell-tab-content" class="tab-content">
+					<div class="sell-controls">
+						<div class="filter-section">
+							<label>
+								<input type="checkbox" id="sell-filter-homes" checked> Homes
+							</label>
+							<label>
+								<input type="checkbox" id="sell-filter-stores" checked> Stores
+							</label>
+							<label>
+								<input type="checkbox" id="sell-filter-workplaces" checked> Workplaces
+							</label>
+							<label>
+								<input type="checkbox" id="sell-filter-empty" checked> Empty Land
+							</label>
+						</div>
+						<div class="sort-section">
+							<label>Sort by:
+								<select id="sell-marketplace-sort">
+									<option value="value">Value (Low to High)</option>
+									<option value="value-desc">Value (High to Low)</option>
+									<option value="type">Property Type</option>
+									<option value="level">Level</option>
+									<option value="location">Location</option>
+								</select>
+							</label>
+						</div>
+					</div>
+					<div id="sell-marketplace-list" class="marketplace-list">
+						<!-- Player properties will be populated here -->
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- List Property Modal -->
+	<div id="list-property-modal" class="modal" style="display: none;">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h2>List Property for Sale</h2>
+				<button id="close-list-property" class="close-button">&times;</button>
+			</div>
+			<div class="modal-body">
+				<div id="list-property-details">
+					<!-- Property details will be populated here -->
+				</div>
+				<div class="list-property-controls">
+					<label>Asking Price: $
+						<input type="number" id="asking-price" min="1" step="1">
+					</label>
+					<button id="confirm-list-property" class="buy-button">List for Sale</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- City Hall Modal -->
+	<div id="city-hall-modal" class="modal" style="display: none;">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h2>🏛️ City Hall Project</h2>
+				<button id="close-city-hall" class="close-button">&times;</button>
+			</div>
+			<div class="modal-body">
+				<!-- City Hall Status -->
+				<div id="city-hall-status" class="city-hall-section">
+					<!-- Status will be populated here -->
+				</div>
+
+				<!-- Contribution Form -->
+				<div id="contribution-section" class="city-hall-section">
+					<h3>💰 Make a Contribution</h3>
+					<div class="contribution-form">
+						<label>Contribution Amount: $
+							<input type="number" id="contribution-amount" min="1" step="1" placeholder="Enter amount">
+						</label>
+						<button id="make-contribution" class="buy-button">Contribute</button>
+					</div>
+				</div>
+
+				<!-- Top Contributors Leaderboard -->
+				<div id="contributors-section" class="city-hall-section">
+					<h3>🏆 Top Contributors</h3>
+					<div id="contributors-leaderboard">
+						<!-- Leaderboard will be populated here -->
+					</div>
+				</div>
+
+				<!-- Tier Information -->
+				<div id="tiers-section" class="city-hall-section">
+					<h3>📋 Construction Tiers</h3>
+					<div id="city-hall-tiers">
+						<!-- Tiers will be populated here -->
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- City Hall Dedication Confirmation Modal -->
+	<div id="dedication-modal" class="modal" style="display: none;">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h2>⚠️ Dedicate Land for City Hall</h2>
+				<button id="close-dedication" class="close-button">&times;</button>
+			</div>
+			<div class="modal-body">
+				<div class="dedication-warning">
+					<div class="warning-icon">⚠️</div>
+					<h3>WARNING</h3>
+					<p>You are about to dedicate this property to the city. It will permanently become the City Hall Construction Site and you will lose ownership forever. This action cannot be undone.</p>
+					<p><strong>Foundation Cost: $1,000</strong></p>
+					<p><strong>Civic Standing Reward: +50 points</strong></p>
+					<div id="dedication-tile-info">
+						<!-- Tile info will be populated here -->
+					</div>
+				</div>
+				<div class="dedication-actions">
+					<button id="cancel-dedication" class="cancel-button">Cancel</button>
+					<button id="confirm-dedication" class="danger-button">Dedicate Land</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Apartment Details Modal -->
+	<div id="apartment-modal" class="modal" style="display: none;">
+		<div class="modal-content" style="max-width: 600px;">
+			<div class="modal-header">
+				<h2>🏘️ Apartment Complex Details</h2>
+				<button id="close-apartment" class="close-button">&times;</button>
+			</div>
+			<div class="modal-body">
+				<div id="apartment-details">
+					<!-- Apartment details will be populated here -->
+				</div>
+				<div id="apartment-units">
+					<!-- Unit details will be populated here -->
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<script src="/socket.io/socket.io.js"></script>
+	<script src="/client.js"></script>
+	<div id="toasts" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
+
+
