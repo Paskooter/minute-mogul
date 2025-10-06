@@ -1970,6 +1970,133 @@ io.on('connection', (socket) => {
                 socket.emit('debugResponse', { success: false, message: err.message });
             }
         }));
+
+        // Debug: Start event
+        socket.on('debug_startEvent', rateLimitMiddleware(function(data) {
+            try {
+                const context = getRoomContext(socket);
+                if (context.error) {
+                    socket.emit('debugResponse', { success: false, message: context.error });
+                    return;
+                }
+                const { gameState, playerId, roomId } = context;
+
+                const eventType = data.eventType;
+                const duration = data.duration || 3;
+
+                const validTypes = ['boom', 'recession', 'hotspot'];
+                if (!validTypes.includes(eventType)) {
+                    socket.emit('debugResponse', { success: false, message: `Invalid event type. Valid types: ${validTypes.join(', ')}` });
+                    return;
+                }
+
+                // Stop current event if one exists
+                if (gameState.currentEvent) {
+                    gameState.actionLog.unshift({
+                        at: Date.now(),
+                        type: 'event_end',
+                        event: gameState.currentEvent.type,
+                        playerId: playerId,
+                        reason: 'debug_override'
+                    });
+                }
+
+                // Start new event
+                let eventData = {
+                    type: eventType,
+                    expiresDay: gameState.day + duration
+                };
+
+                if (eventType === 'hotspot') {
+                    const rr = Math.max(0, Math.min(10 - 2, Math.floor(Math.random() * 10)));
+                    const cc = Math.max(0, Math.min(10 - 2, Math.floor(Math.random() * 10)));
+                    eventData.params = { hotRow: rr, hotCol: cc };
+                }
+
+                gameState.currentEvent = eventData;
+                gameState.nextEventDay = gameState.day + duration + Math.floor(Math.random() * 7) + 3; // Next event in 3-10 days
+
+                gameState.actionLog.unshift({
+                    at: Date.now(),
+                    type: 'event',
+                    event: eventType.charAt(0).toUpperCase() + eventType.slice(1),
+                    duration: duration,
+                    playerId: playerId,
+                    reason: 'debug_start'
+                });
+
+                io.to(roomId).emit('gameStateUpdate', gameState);
+                socket.emit('debugResponse', { success: true, message: `Started ${eventType} event for ${duration} days` });
+            } catch (error) {
+                socket.emit('debugResponse', { success: false, message: error.message });
+            }
+        }));
+
+        // Debug: Stop current event
+        socket.on('debug_stopEvent', rateLimitMiddleware(function() {
+            try {
+                const context = getRoomContext(socket);
+                if (context.error) {
+                    socket.emit('debugResponse', { success: false, message: context.error });
+                    return;
+                }
+                const { gameState, playerId, roomId } = context;
+
+                if (!gameState.currentEvent) {
+                    socket.emit('debugResponse', { success: false, message: 'No active event to stop' });
+                    return;
+                }
+
+                const eventType = gameState.currentEvent.type;
+                gameState.currentEvent = null;
+                gameState.nextEventDay = gameState.day + Math.floor(Math.random() * 7) + 3; // Next event in 3-10 days
+
+                gameState.actionLog.unshift({
+                    at: Date.now(),
+                    type: 'event_end',
+                    event: eventType,
+                    playerId: playerId,
+                    reason: 'debug_stop'
+                });
+
+                io.to(roomId).emit('gameStateUpdate', gameState);
+                socket.emit('debugResponse', { success: true, message: `Stopped ${eventType} event` });
+            } catch (error) {
+                socket.emit('debugResponse', { success: false, message: error.message });
+            }
+        }));
+
+        // Debug: Get current event info
+        socket.on('debug_getCurrentEvent', rateLimitMiddleware(function() {
+            try {
+                const context = getRoomContext(socket);
+                if (context.error) {
+                    socket.emit('debugResponse', { success: false, message: context.error });
+                    return;
+                }
+                const { gameState } = context;
+
+                if (!gameState.currentEvent) {
+                    socket.emit('debugResponse', {
+                        success: true,
+                        message: 'No active event',
+                        data: { currentEvent: null, nextEventDay: gameState.nextEventDay }
+                    });
+                    return;
+                }
+
+                socket.emit('debugResponse', {
+                    success: true,
+                    message: `Current event: ${gameState.currentEvent.type}`,
+                    data: {
+                        currentEvent: gameState.currentEvent,
+                        nextEventDay: gameState.nextEventDay
+                    }
+                });
+            } catch (error) {
+                socket.emit('debugResponse', { success: false, message: error.message });
+            }
+        }));
     }
 
     // Chat message handler

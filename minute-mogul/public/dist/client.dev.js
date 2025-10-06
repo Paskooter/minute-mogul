@@ -53521,6 +53521,10 @@ class MinuteMogul3DRenderer {
         this.lastTouchDistance = 0;
         this.touches = [];
         
+        // Hotspot effect system
+        this.hotspotEffects = []; // Array of hotspot effect objects
+        this.hotspotOverlays = new Map(); // Maps tile key to overlay mesh
+        
         // Callbacks
         this.onTileClick = null;
         this.onTileHover = null;
@@ -53644,6 +53648,74 @@ class MinuteMogul3DRenderer {
         );
         gridHelper.position.set(this.gridSize / 2, 0, this.gridSize / 2);
         this.scene.add(gridHelper);
+        
+        // Add column and row indicators
+        this.createGridLabels();
+    }
+    
+    /**
+     * Create column (letters) and row (numbers) indicators
+     */
+    createGridLabels() {
+        const labelHeight = 0.1; // Height above ground
+        const offset = -0.5; // Distance from grid edge
+        
+        // Column letters (A-J) along the top
+        for (let col = 0; col < this.gridSize; col++) {
+            const letter = String.fromCharCode(65 + col); // A=65 in ASCII
+            const sprite = this.createTextSprite(letter, 0.4);
+            sprite.position.set(col + 0.5, labelHeight, offset);
+            this.scene.add(sprite);
+        }
+        
+        // Row numbers (1-10) down the left side
+        for (let row = 0; row < this.gridSize; row++) {
+            const number = (row + 1).toString();
+            const sprite = this.createTextSprite(number, 0.4);
+            sprite.position.set(offset, labelHeight, row + 0.5);
+            this.scene.add(sprite);
+        }
+    }
+    
+    /**
+     * Create a text sprite using canvas
+     */
+    createTextSprite(text, size = 0.5) {
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        const fontSize = 128;
+        
+        canvas.width = 256;
+        canvas.height = 256;
+        
+        // Configure text style
+        context.font = `bold ${fontSize}px Arial`;
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        
+        // Draw text with outline for better visibility
+        context.strokeStyle = '#000000';
+        context.lineWidth = 8;
+        context.strokeText(text, canvas.width / 2, canvas.height / 2);
+        
+        context.fillStyle = '#94a3b8'; // Light gray color
+        context.fillText(text, canvas.width / 2, canvas.height / 2);
+        
+        // Create sprite from canvas
+        const texture = new three__WEBPACK_IMPORTED_MODULE_0__.CanvasTexture(canvas);
+        texture.needsUpdate = true;
+        
+        const spriteMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.SpriteMaterial({ 
+            map: texture,
+            transparent: true,
+            depthTest: false, // Always render on top
+            depthWrite: false
+        });
+        
+        const sprite = new three__WEBPACK_IMPORTED_MODULE_0__.Sprite(spriteMaterial);
+        sprite.scale.set(size, size, 1);
+        
+        return sprite;
     }
     
     updateCameraPosition() {
@@ -53721,7 +53793,7 @@ class MinuteMogul3DRenderer {
             building.position.y = baseHeight;
             group.add(building);
         } else if (type === 'store') {
-            const building = this.createStoreBuilding(level);
+            const building = this.createStoreBuilding(tileData);
             building.position.y = baseHeight;
             group.add(building);
         } else if (type === 'workplace') {
@@ -53762,7 +53834,7 @@ class MinuteMogul3DRenderer {
         });
         
         const building = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(geometry, material);
-        building.position.set(0, height / 2, 0); // Center building on tile
+        building.position.y = height / 2;
         
         // Add roof
         const roofGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.ConeGeometry(size * 0.7, 0.3, 4);
@@ -53784,7 +53856,7 @@ class MinuteMogul3DRenderer {
         
         // Add car if occupied
         if (occupiedBy) {
-            const car = this.createCar();
+            const car = this.createCar(occupiedBy);
             // Move car & driveway to side of house along the wall, and rotate so they go along the house (not into it)
 
             // Place car along the right side of the house, oriented parallel to the house wall (along Z axis)
@@ -53822,17 +53894,19 @@ class MinuteMogul3DRenderer {
     }
     
     /**
-     * Create a simple car with random color
+     * Create a simple car with color determined by citizen ID
      */
-    createCar() {
+    createCar(citizenId) {
         const carColors = [
             0xff0000, // Red
             //0x0000ff, // Blue
             0xffff00, // Yellow
-            0x00ff00, // Green
+            0xff5e00, // Neon Orange
             0xff6600, // Orange
             //0x9900ff, // Purple
             0x00ffff, // Cyan
+            0x39ff14, // Neon Green
+            0xff00ff, // Neon Magenta
             //0xff1493, // Deep Pink
             //0x333333, // Dark Gray
             0xffffff, // White
@@ -53840,14 +53914,16 @@ class MinuteMogul3DRenderer {
             //0x000080, // Navy
         ];
         
-        const randomColor = carColors[Math.floor(Math.random() * carColors.length)];
+        // Use citizen ID to deterministically select a color
+        const colorIndex = this.hashStringToIndex(citizenId, carColors.length);
+        const carColor = carColors[colorIndex];
         
         const group = new three__WEBPACK_IMPORTED_MODULE_0__.Group();
         
         // Car body
         const bodyGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(0.12, 0.06, 0.08);
         const bodyMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
-            color: randomColor,
+            color: carColor,
             roughness: 0.4,
             metalness: 0.6
         });
@@ -53886,9 +53962,26 @@ class MinuteMogul3DRenderer {
     }
     
     /**
+     * Hash a string to an index within a range (for consistent color selection)
+     */
+    hashStringToIndex(str, range) {
+        if (!str) return 0;
+        
+        let hash = 0;
+        for (let i = 0; i < str.length; i++) {
+            const char = str.charCodeAt(i);
+            hash = ((hash << 5) - hash) + char;
+            hash = hash & hash; // Convert to 32-bit integer
+        }
+        
+        return Math.abs(hash) % range;
+    }
+    
+    /**
      * Create a store building
      */
-    createStoreBuilding(level) {
+    createStoreBuilding(tileData) {
+        const { level, closed } = tileData;
         const height = 0.4 + (level * 0.12);
         const width = 0.5 + (level * 0.05);
         const depth = 0.4 + (level * 0.04);
@@ -53911,6 +54004,150 @@ class MinuteMogul3DRenderer {
         });
         const awning = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(awningGeometry, awningMaterial);
         awning.position.set(0, 0.15, depth / 2);
+        
+        // Add large front window
+        const windowWidth = width * 0.6;
+        const windowHeight = height * 0.4;
+        const windowGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(windowWidth, windowHeight, 0.02);
+        
+        if (closed) {
+            // Boarded up window for closed stores
+            const boardMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+                color: 0x654321, // Brown wood color
+                roughness: 0.9,
+                metalness: 0.1
+            });
+            const window = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(windowGeometry, boardMaterial);
+            window.position.set(0, height * 0.35, depth / 2 + 0.01);
+            
+            // Add boarding planks (X pattern)
+            const plankGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(windowWidth * 0.9, 0.03, 0.025);
+            const plankMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+                color: 0x4a3419, // Darker brown
+                roughness: 0.95
+            });
+            
+            const plank1 = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(plankGeometry, plankMaterial);
+            plank1.position.set(0, height * 0.35, depth / 2 + 0.02);
+            plank1.rotation.z = Math.PI / 6; // Diagonal
+            
+            const plank2 = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(plankGeometry, plankMaterial);
+            plank2.position.set(0, height * 0.35, depth / 2 + 0.02);
+            plank2.rotation.z = -Math.PI / 6; // Opposite diagonal
+            
+            building.add(window);
+            building.add(plank1);
+            building.add(plank2);
+        } else {
+            // Clear glass window for open stores
+            const windowMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+                color: 0x87ceeb, // Sky blue tint
+                roughness: 0.1,
+                metalness: 0.9,
+                transparent: true,
+                opacity: 0.3
+            });
+            const window = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(windowGeometry, windowMaterial);
+            window.position.set(0, height * 0.35, depth / 2 + 0.01);
+            building.add(window);
+            
+            // Add window frame
+            /*const frameThickness = 0.015;
+            const frameMaterial = new THREE.MeshStandardMaterial({
+                color: 0x222222,
+                roughness: 0.6
+            });
+            
+            // Horizontal frame divider
+            const frameHGeometry = new THREE.BoxGeometry(windowWidth, frameThickness, 0.03);
+            const frameH = new THREE.Mesh(frameHGeometry, frameMaterial);
+            frameH.position.set(0, height * 0.35, depth / 2 + 0.015);
+            building.add(frameH);
+            
+            // Vertical frame divider
+            const frameVGeometry = new THREE.BoxGeometry(frameThickness, windowHeight, 0.03);
+            const frameV = new THREE.Mesh(frameVGeometry, frameMaterial);
+            frameV.position.set(0, height * 0.35, depth / 2 + 0.015);
+            building.add(frameV);*/
+        }
+        
+        // Add "OPEN" sign
+        const signWidth = 0.15;
+        const signHeight = 0.08;
+        const signGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(signWidth, signHeight, 0.02);
+        const signMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+            color: closed ? 0x333333 : 0xff0000, // Dark gray when closed, red when open
+            roughness: 0.4,
+            metalness: 0.2,
+            emissive: closed ? 0x000000 : 0xff0000, // No glow when closed, red glow when open
+            emissiveIntensity: closed ? 0 : 0.5
+        });
+        const sign = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(signGeometry, signMaterial);
+        sign.position.set(width * 0.3, height * 0.7, depth / 2 + 0.01);
+        building.add(sign);
+        
+        // Add "OPEN" text to sign (simple representation with smaller boxes)
+        if (!closed) {
+            const letterMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+                color: 0xffffff,
+                emissive: 0xffffff,
+                emissiveIntensity: 0.8
+            });
+            
+            // Simple letter representation as small boxes
+            const letterSize = 0.015;
+            const letterGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(letterSize, letterSize * 1.5, 0.01);
+            
+            // O
+            const oGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.TorusGeometry(letterSize * 0.6, letterSize * 0.3, 8, 12);
+            const o = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(oGeometry, letterMaterial);
+            o.position.set(width * 0.3 - 0.04, height * 0.7, depth / 2 + 0.025);
+            o.rotation.y = Math.PI / 2;
+            building.add(o);
+            
+            // P (as rectangle with smaller rectangle on top)
+            const p1 = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(letterGeometry, letterMaterial);
+            p1.position.set(width * 0.3 - 0.015, height * 0.7, depth / 2 + 0.025);
+            building.add(p1);
+            
+            const pTopGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(letterSize * 0.8, letterSize * 0.6, 0.01);
+            const pTop = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(pTopGeometry, letterMaterial);
+            pTop.position.set(width * 0.3 - 0.008, height * 0.7 + letterSize * 0.5, depth / 2 + 0.025);
+            building.add(pTop);
+            
+            // E
+            const e1 = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(letterGeometry, letterMaterial);
+            e1.position.set(width * 0.3 + 0.01, height * 0.7, depth / 2 + 0.025);
+            building.add(e1);
+            
+            const eBarGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(letterSize * 0.8, letterSize * 0.3, 0.01);
+            const eTop = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(eBarGeometry, letterMaterial);
+            eTop.position.set(width * 0.3 + 0.015, height * 0.7 + letterSize * 0.7, depth / 2 + 0.025);
+            building.add(eTop);
+            
+            const eMid = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(eBarGeometry, letterMaterial);
+            eMid.position.set(width * 0.3 + 0.015, height * 0.7, depth / 2 + 0.025);
+            building.add(eMid);
+            
+            const eBot = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(eBarGeometry, letterMaterial);
+            eBot.position.set(width * 0.3 + 0.015, height * 0.7 - letterSize * 0.7, depth / 2 + 0.025);
+            building.add(eBot);
+            
+            // N
+            const n1 = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(letterGeometry, letterMaterial);
+            n1.position.set(width * 0.3 + 0.035, height * 0.7, depth / 2 + 0.025);
+            building.add(n1);
+            
+            const n2 = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(letterGeometry, letterMaterial);
+            n2.position.set(width * 0.3 + 0.045, height * 0.7, depth / 2 + 0.025);
+            building.add(n2);
+            
+            const nDiagGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(letterSize * 0.5, letterSize * 1.6, 0.01);
+            const nDiag = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(nDiagGeometry, letterMaterial);
+            nDiag.position.set(width * 0.3 + 0.04, height * 0.7, depth / 2 + 0.025);
+            nDiag.rotation.z = -Math.PI / 8;
+            building.add(nDiag);
+        }
         
         const group = new three__WEBPACK_IMPORTED_MODULE_0__.Group();
         group.add(building);
@@ -54086,6 +54323,9 @@ class MinuteMogul3DRenderer {
                 this.createOrUpdateTile({ ...tile, row: r, col: c }, ownerColor);
             }
         }
+        
+        // Update gentrification hotspot effects
+        this.updateHotspotEffect(gameState);
     }
     
     /**
@@ -54106,6 +54346,9 @@ class MinuteMogul3DRenderer {
             });
         });
         this.tileMap.clear();
+        
+        // Clear hotspot effects
+        this.clearHotspotEffects();
     }
     
     /**
@@ -54425,11 +54668,25 @@ class MinuteMogul3DRenderer {
         tile.traverse((child) => {
             if (child.isMesh && child.material) {
                 if (highlighted) {
+                    // Store original emissive properties if not already stored
+                    if (!child.userData.originalEmissive) {
+                        child.userData.originalEmissive = child.material.emissive.clone();
+                        child.userData.originalEmissiveIntensity = child.material.emissiveIntensity;
+                    }
+
+                    // Apply highlight
                     child.material.emissive = new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x3b82f6);
                     child.material.emissiveIntensity = 0.3;
                 } else {
-                    child.material.emissive = new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x000000);
-                    child.material.emissiveIntensity = 0;
+                    // Restore original emissive properties if they were stored
+                    if (child.userData.originalEmissive !== undefined) {
+                        child.material.emissive.copy(child.userData.originalEmissive);
+                        child.material.emissiveIntensity = child.userData.originalEmissiveIntensity;
+                    } else {
+                        // Fallback to no emissive if no original was stored
+                        child.material.emissive = new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x000000);
+                        child.material.emissiveIntensity = 0;
+                    }
                 }
             }
         });
@@ -54459,7 +54716,185 @@ class MinuteMogul3DRenderer {
      */
     animate() {
         requestAnimationFrame(this.animate.bind(this));
+        
+        // Update hotspot particle effects
+        this.animateHotspotEffects();
+        
         this.renderer.render(this.scene, this.camera);
+    }
+    
+    /**
+     * Update gentrification hotspot visual effect
+     */
+    updateHotspotEffect(gameState) {
+        const currentEvent = gameState.currentEvent;
+        
+        // Check if there's an active hotspot event
+        if (currentEvent && currentEvent.type === 'hotspot' && currentEvent.params) {
+            const { hotRow, hotCol } = currentEvent.params;
+            
+            // Check if this is a new hotspot or if it already exists
+            const hotspotKey = `${hotRow}-${hotCol}`;
+            const alreadyExists = this.hotspotEffects.some(effect => effect.key === hotspotKey);
+            
+            if (!alreadyExists) {
+                // Create new hotspot effect for 2x2 area
+                for (let r = hotRow; r < hotRow + 2; r++) {
+                    for (let c = hotCol; c < hotCol + 2; c++) {
+                        this.createHotspotTileEffect(r, c, hotspotKey);
+                    }
+                }
+            }
+        } else {
+            // No active hotspot, clear all effects
+            this.clearHotspotEffects();
+        }
+    }
+    
+    /**
+     * Create hotspot effect for a single tile
+     */
+    createHotspotTileEffect(row, col, hotspotKey) {
+        const tileKey = `${row}-${col}`;
+        
+        // Don't recreate if already exists
+        if (this.hotspotOverlays.has(tileKey)) {
+            return;
+        }
+        
+        const x = col + 0.5;
+        const z = row + 0.5;
+        
+        // Create glowing blue overlay plane
+        const overlayGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.PlaneGeometry(0.98, 0.98);
+        const overlayMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshBasicMaterial({
+            color: 0x00bfff,
+            transparent: true,
+            opacity: 0.3,
+            side: three__WEBPACK_IMPORTED_MODULE_0__.DoubleSide,
+            depthWrite: false
+        });
+        
+        const overlay = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(overlayGeometry, overlayMaterial);
+        overlay.rotation.x = -Math.PI / 2;
+        overlay.position.set(x, 0.15, z);
+        this.scene.add(overlay);
+        
+        this.hotspotOverlays.set(tileKey, overlay);
+        
+        // Create particle system for sparkles
+        const particleCount = 30;
+        const particles = [];
+        const particleGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        
+        for (let i = 0; i < particleCount; i++) {
+            const particle = {
+                x: x + (Math.random() - 0.5) * 0.9,
+                y: 0.1 + Math.random() * 1.5,
+                z: z + (Math.random() - 0.5) * 0.9,
+                velocityY: 0.005 + Math.random() * 0.01,
+                phase: Math.random() * Math.PI * 2,
+                baseX: x + (Math.random() - 0.5) * 0.9,
+                baseZ: z + (Math.random() - 0.5) * 0.9
+            };
+            
+            positions[i * 3] = particle.x;
+            positions[i * 3 + 1] = particle.y;
+            positions[i * 3 + 2] = particle.z;
+            
+            particles.push(particle);
+        }
+        
+        particleGeometry.setAttribute('position', new three__WEBPACK_IMPORTED_MODULE_0__.BufferAttribute(positions, 3));
+        
+        const particleMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.PointsMaterial({
+            color: 0xffffff,
+            size: 0.05,
+            transparent: true,
+            opacity: 0.8,
+            blending: three__WEBPACK_IMPORTED_MODULE_0__.AdditiveBlending,
+            depthWrite: false
+        });
+        
+        const particleSystem = new three__WEBPACK_IMPORTED_MODULE_0__.Points(particleGeometry, particleMaterial);
+        this.scene.add(particleSystem);
+        
+        // Store effect data
+        this.hotspotEffects.push({
+            key: hotspotKey,
+            tileKey: tileKey,
+            overlay: overlay,
+            overlayMaterial: overlayMaterial,
+            particleSystem: particleSystem,
+            particles: particles,
+            time: 0
+        });
+    }
+    
+    /**
+     * Animate hotspot effects (called every frame)
+     */
+    animateHotspotEffects() {
+        const deltaTime = 0.016; // Approximate 60fps
+        
+        for (const effect of this.hotspotEffects) {
+            effect.time += deltaTime;
+            
+            // Pulse the overlay opacity
+            const pulseSpeed = 2;
+            const pulseAmount = 0.15;
+            effect.overlayMaterial.opacity = 0.3 + Math.sin(effect.time * pulseSpeed) * pulseAmount;
+            
+            // Animate particles
+            const positions = effect.particleSystem.geometry.attributes.position.array;
+            
+            for (let i = 0; i < effect.particles.length; i++) {
+                const particle = effect.particles[i];
+                
+                // Float upward
+                particle.y += particle.velocityY;
+                
+                // Gentle circular motion
+                particle.phase += 0.02;
+                particle.x = particle.baseX + Math.sin(particle.phase) * 0.05;
+                particle.z = particle.baseZ + Math.cos(particle.phase) * 0.05;
+                
+                // Reset particles that go too high
+                if (particle.y > 1.8) {
+                    particle.y = 0.1;
+                    particle.phase = Math.random() * Math.PI * 2;
+                }
+                
+                // Update buffer
+                positions[i * 3] = particle.x;
+                positions[i * 3 + 1] = particle.y;
+                positions[i * 3 + 2] = particle.z;
+            }
+            
+            effect.particleSystem.geometry.attributes.position.needsUpdate = true;
+        }
+    }
+    
+    /**
+     * Clear all hotspot effects
+     */
+    clearHotspotEffects() {
+        // Remove all overlays
+        this.hotspotOverlays.forEach((overlay) => {
+            this.scene.remove(overlay);
+            overlay.geometry.dispose();
+            overlay.material.dispose();
+        });
+        this.hotspotOverlays.clear();
+        
+        // Remove all particle systems
+        for (const effect of this.hotspotEffects) {
+            this.scene.remove(effect.particleSystem);
+            effect.particleSystem.geometry.dispose();
+            effect.particleSystem.material.dispose();
+        }
+        this.hotspotEffects = [];
     }
     
     /**
@@ -54716,11 +55151,14 @@ const DEBUG = {
 🐛 DEBUG MODE ENABLED 🐛
 Available commands:
 - debug.money(amount)          Add money to your account
-- debug.setMoney(amount)       Set your money to exact amount  
+- debug.setMoney(amount)       Set your money to exact amount
 - debug.advanceDay()           Force advance to next day
 - debug.addCivic(amount)       Add civic standing
 - debug.info()                 Show game state info
 - debug.spawnCitizens(count)   Spawn new citizens
+- debug.startEvent(type, days) Start an event (boom, recession, hotspot)
+- debug.stopEvent()            Stop current event
+- debug.getCurrentEvent()      Show current event info
 - debug.help()                 Show this help message
                 `);
             }
@@ -54759,7 +55197,27 @@ Available commands:
                 socket.emit('debug_spawnCitizens', { count: parseInt(count) });
                 console.log(`👥 Spawning ${parseInt(count)} new citizens...`);
             },
-            
+
+            startEvent: (eventType = 'boom', duration = 3) => {
+                const validTypes = ['boom', 'recession', 'hotspot'];
+                if (!validTypes.includes(eventType)) {
+                    console.error(`❌ Invalid event type. Valid types: ${validTypes.join(', ')}`);
+                    return;
+                }
+                socket.emit('debug_startEvent', { eventType, duration: parseInt(duration) });
+                console.log(`🎭 Starting ${eventType} event for ${parseInt(duration)} days...`);
+            },
+
+            stopEvent: () => {
+                socket.emit('debug_stopEvent');
+                console.log('🛑 Stopping current event...');
+            },
+
+            getCurrentEvent: () => {
+                socket.emit('debug_getCurrentEvent');
+                console.log('📋 Retrieving current event information...');
+            },
+
             help: () => {
                 console.log(`
 🐛 DEBUG COMMANDS HELP 🐛
@@ -54773,6 +55231,11 @@ Available commands:
   debug.addCivic(100)      - Add civic standing points (default: 100)
   debug.spawnCitizens(5)   - Spawn new citizens (default: 5)
 
+🎭 Event Commands:
+  debug.startEvent(type, duration) - Start an event (types: boom, recession, hotspot)
+  debug.stopEvent()        - Stop the current event
+  debug.getCurrentEvent()  - Show current event information
+
 📊 Info Commands:
   debug.info()             - Show detailed game state information
   debug.help()             - Show this help message
@@ -54782,6 +55245,10 @@ Examples:
   debug.money(5000)        - Add $5000
   debug.setMoney(100000)   - Set money to $100000
   debug.advanceDay()       - Skip to next day
+  debug.startEvent('boom') - Start economic boom for 3 days
+  debug.startEvent('recession', 5) - Start recession for 5 days
+  debug.stopEvent()        - Stop current event
+  debug.getCurrentEvent()  - See what event is active
   debug.info()             - See current game stats
                 `);
             }
@@ -54792,6 +55259,9 @@ Examples:
         window.setMoney = window.debug.setMoney;
     }
 };
+
+// Expose DEBUG to global scope for console access
+window.DEBUG = DEBUG;
 
 // Initialize debug system when page loads
 DEBUG.init();
@@ -56021,15 +56491,38 @@ function render(state) {
 				document.addEventListener('click', (ev) => {
 					const tooltip = document.getElementById('tile-tooltip');
 					if (!tooltip) return;
-					
+
 					const insideTooltip = tooltip.contains(ev.target);
 					const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
-					
+
 					// Hide tooltip if clicking outside both tooltip and canvas
 					if (!insideTooltip && !insideCanvas) {
 						stickyTileId = null;
 						hoverTileId = null;
 						hideTooltipIfNotSticky();
+					}
+					// Also hide tooltip if clicking inside canvas but outside grid (not on any tile)
+					else if (!insideTooltip && insideCanvas) {
+						// Use raycasting to check if click is over a tile
+						const rect = renderer3D.renderer.domElement.getBoundingClientRect();
+						const mouseX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+						const mouseY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+						// Temporarily set mouse position for raycasting
+						const oldMouse = renderer3D.mouse;
+						renderer3D.mouse.set(mouseX, mouseY);
+
+						const intersectedTile = renderer3D.raycastTiles();
+
+						// Restore original mouse position
+						renderer3D.mouse.copy(oldMouse);
+
+						// If not over any tile, dismiss tooltip
+						if (!intersectedTile) {
+							stickyTileId = null;
+							hoverTileId = null;
+							hideTooltipIfNotSticky();
+						}
 					}
 				});
 			}

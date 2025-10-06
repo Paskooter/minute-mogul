@@ -173,11 +173,14 @@ const DEBUG = {
 🐛 DEBUG MODE ENABLED 🐛
 Available commands:
 - debug.money(amount)          Add money to your account
-- debug.setMoney(amount)       Set your money to exact amount  
+- debug.setMoney(amount)       Set your money to exact amount
 - debug.advanceDay()           Force advance to next day
 - debug.addCivic(amount)       Add civic standing
 - debug.info()                 Show game state info
 - debug.spawnCitizens(count)   Spawn new citizens
+- debug.startEvent(type, days) Start an event (boom, recession, hotspot)
+- debug.stopEvent()            Stop current event
+- debug.getCurrentEvent()      Show current event info
 - debug.help()                 Show this help message
                 `);
             }
@@ -216,7 +219,27 @@ Available commands:
                 socket.emit('debug_spawnCitizens', { count: parseInt(count) });
                 console.log(`👥 Spawning ${parseInt(count)} new citizens...`);
             },
-            
+
+            startEvent: (eventType = 'boom', duration = 3) => {
+                const validTypes = ['boom', 'recession', 'hotspot'];
+                if (!validTypes.includes(eventType)) {
+                    console.error(`❌ Invalid event type. Valid types: ${validTypes.join(', ')}`);
+                    return;
+                }
+                socket.emit('debug_startEvent', { eventType, duration: parseInt(duration) });
+                console.log(`🎭 Starting ${eventType} event for ${parseInt(duration)} days...`);
+            },
+
+            stopEvent: () => {
+                socket.emit('debug_stopEvent');
+                console.log('🛑 Stopping current event...');
+            },
+
+            getCurrentEvent: () => {
+                socket.emit('debug_getCurrentEvent');
+                console.log('📋 Retrieving current event information...');
+            },
+
             help: () => {
                 console.log(`
 🐛 DEBUG COMMANDS HELP 🐛
@@ -230,6 +253,11 @@ Available commands:
   debug.addCivic(100)      - Add civic standing points (default: 100)
   debug.spawnCitizens(5)   - Spawn new citizens (default: 5)
 
+🎭 Event Commands:
+  debug.startEvent(type, duration) - Start an event (types: boom, recession, hotspot)
+  debug.stopEvent()        - Stop the current event
+  debug.getCurrentEvent()  - Show current event information
+
 📊 Info Commands:
   debug.info()             - Show detailed game state information
   debug.help()             - Show this help message
@@ -239,6 +267,10 @@ Examples:
   debug.money(5000)        - Add $5000
   debug.setMoney(100000)   - Set money to $100000
   debug.advanceDay()       - Skip to next day
+  debug.startEvent('boom') - Start economic boom for 3 days
+  debug.startEvent('recession', 5) - Start recession for 5 days
+  debug.stopEvent()        - Stop current event
+  debug.getCurrentEvent()  - See what event is active
   debug.info()             - See current game stats
                 `);
             }
@@ -249,6 +281,9 @@ Examples:
         window.setMoney = window.debug.setMoney;
     }
 };
+
+// Expose DEBUG to global scope for console access
+window.DEBUG = DEBUG;
 
 // Initialize debug system when page loads
 DEBUG.init();
@@ -1537,15 +1572,38 @@ function render(state) {
 				document.addEventListener('click', (ev) => {
 					const tooltip = document.getElementById('tile-tooltip');
 					if (!tooltip) return;
-					
+
 					const insideTooltip = tooltip.contains(ev.target);
 					const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
-					
+
 					// Hide tooltip if clicking outside both tooltip and canvas
 					if (!insideTooltip && !insideCanvas) {
 						stickyTileId = null;
 						hoverTileId = null;
 						hideTooltipIfNotSticky();
+					}
+					// Also hide tooltip if clicking inside canvas but outside grid (not on any tile)
+					else if (!insideTooltip && insideCanvas) {
+						// Use raycasting to check if click is over a tile
+						const rect = renderer3D.renderer.domElement.getBoundingClientRect();
+						const mouseX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+						const mouseY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+						// Temporarily set mouse position for raycasting
+						const oldMouse = renderer3D.mouse;
+						renderer3D.mouse.set(mouseX, mouseY);
+
+						const intersectedTile = renderer3D.raycastTiles();
+
+						// Restore original mouse position
+						renderer3D.mouse.copy(oldMouse);
+
+						// If not over any tile, dismiss tooltip
+						if (!intersectedTile) {
+							stickyTileId = null;
+							hoverTileId = null;
+							hideTooltipIfNotSticky();
+						}
 					}
 				});
 			}
