@@ -51,8 +51,8 @@ class MinuteMogul3DRenderer {
         try {
             // Create scene
             this.scene = new THREE.Scene();
-            this.scene.background = new THREE.Color(0x0f172a); // Match CSS --primary-bg
-            this.scene.fog = new THREE.Fog(0x0f172a, 25, 40);
+            this.scene.background = new THREE.Color(0x334155); // Lighter blue-gray for brighter scene
+            this.scene.fog = new THREE.Fog(0x334155, 25, 40);
             
             // Create orthographic camera for isometric view
             const aspect = this.container.clientWidth / this.container.clientHeight;
@@ -120,11 +120,11 @@ class MinuteMogul3DRenderer {
     
     setupLighting() {
         // Ambient light for overall illumination
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
         this.scene.add(ambientLight);
         
         // Directional light for shadows and depth
-        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
         dirLight.position.set(10, 20, 10);
         dirLight.castShadow = true;
         dirLight.shadow.camera.left = -20;
@@ -136,15 +136,15 @@ class MinuteMogul3DRenderer {
         this.scene.add(dirLight);
         
         // Hemisphere light for natural sky/ground lighting
-        const hemiLight = new THREE.HemisphereLight(0x87ceeb, 0x545454, 0.4);
+        const hemiLight = new THREE.HemisphereLight(0x87ceeb, 0x545454, 0.6);
         this.scene.add(hemiLight);
     }
     
     createGridBase() {
         // Create a plane for the grid base
         const planeGeometry = new THREE.PlaneGeometry(this.gridSize, this.gridSize);
-        const planeMaterial = new THREE.MeshStandardMaterial({ 
-            color: 0x1e293b,
+        const planeMaterial = new THREE.MeshStandardMaterial({
+            color: 0x475569,
             roughness: 0.8,
             metalness: 0.2
         });
@@ -156,10 +156,10 @@ class MinuteMogul3DRenderer {
         
         // Add grid lines
         const gridHelper = new THREE.GridHelper(
-            this.gridSize, 
-            this.gridSize, 
-            0x334155, 
-            0x334155
+            this.gridSize,
+            this.gridSize,
+            0x64748b,
+            0x64748b
         );
         gridHelper.position.set(this.gridSize / 2, 0, this.gridSize / 2);
         this.scene.add(gridHelper);
@@ -230,7 +230,7 @@ class MinuteMogul3DRenderer {
         context.lineWidth = 8;
         context.strokeText(text, canvas.width / 2, canvas.height / 2);
         
-        context.fillStyle = '#94a3b8'; // Light gray color
+        context.fillStyle = '#e2e8f0'; // Lighter gray for better visibility
         context.fillText(text, canvas.width / 2, canvas.height / 2);
         
         // Create sprite from canvas
@@ -770,33 +770,365 @@ class MinuteMogul3DRenderer {
      */
     createCityHallBuilding(type) {
         const tier = type.includes('tier') ? parseInt(type.split('_')[3]) : 0;
-        const height = 0.6 + (tier * 0.3);
-        const size = 0.7 + (tier * 0.05);
+        const scale = 1 + (tier * 0.15);
+        const baseSize = 0.8 * scale;
         
-        const geometry = new THREE.BoxGeometry(size, height, size);
-        const material = new THREE.MeshStandardMaterial({
-            color: tier === 0 ? 0xf59e0b : 0x3b82f6,
-            roughness: 0.3,
-            metalness: 0.6
+        const group = new THREE.Group();
+        
+        // Color scheme that progresses with tier
+        const baseColor = 0xcccccc || (tier === 0 ? 0xf59e0b : 
+                         tier <= 2 ? 0xe67e22 : 
+                         tier <= 4 ? 0x3b82f6 : 0x2563eb);
+        const accentColor = 0xcccccc || (tier <= 2 ? 0xfdfbf7 : 0xffffff);
+        const roofColor = 0xcccccc || (tier <= 2 ? 0x8b4513 : tier <= 4 ? 0x1e3a8a : 0xffd700);
+        
+        const stoneMaterial = new THREE.MeshStandardMaterial({
+            color: 0xa0a0a0,
+            roughness: 0.7,
+            metalness: 0.2
+        });
+        const lightStoneMaterial = new THREE.MeshStandardMaterial({
+            color: 0xb8b8b8,
+            roughness: 0.6,
+            metalness: 0.3
         });
         
-        const building = new THREE.Mesh(geometry, material);
-        building.position.y = height / 2;
+        // === DETAILED FOUNDATION BASE ===
+        let currentHeight = 0;
         
-        // Add dome for completed city hall
-        if (tier === 5) {
-            const domeGeometry = new THREE.SphereGeometry(size * 0.4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-            const domeMaterial = new THREE.MeshStandardMaterial({
-                color: 0xffd700,
-                roughness: 0.2,
-                metalness: 0.8
-            });
-            const dome = new THREE.Mesh(domeGeometry, domeMaterial);
-            dome.position.y = height + 0.2;
-            building.add(dome);
+        // 1. Ground foundation platform
+        const foundationHeight = 0.04;
+        const foundationSize = baseSize * 1.3;
+        const foundationGeometry = new THREE.BoxGeometry(foundationSize, foundationHeight, foundationSize * 0.9);
+        const foundation = new THREE.Mesh(foundationGeometry, stoneMaterial);
+        foundation.position.y = foundationHeight / 2;
+        group.add(foundation);
+        currentHeight += foundationHeight;
+        
+        // 2. Base molding/plinth
+        const plinthHeight = 0.035;
+        const plinthSize = baseSize * 1.2;
+        const plinthGeometry = new THREE.BoxGeometry(plinthSize, plinthHeight, plinthSize * 0.85);
+        const plinth = new THREE.Mesh(plinthGeometry, lightStoneMaterial);
+        plinth.position.y = currentHeight + plinthHeight / 2;
+        group.add(plinth);
+        currentHeight += plinthHeight;
+        
+        // 3. Tiered approach steps (only in front half)
+        const stepLevels = Math.min(3 + tier, 5);
+        for (let i = 0; i < stepLevels; i++) {
+            const stepWidth = baseSize * 1.1 - (i * 0.08);
+            const stepDepth = baseSize * 0.5 - (i * 0.05);
+            const stepHeight = 0.035;
+            const stepGeometry = new THREE.BoxGeometry(stepWidth, stepHeight, stepDepth);
+            const step = new THREE.Mesh(stepGeometry, stoneMaterial);
+            // Position steps only at the front
+            step.position.set(0, currentHeight + stepHeight / 2, baseSize * 0.2 + stepDepth / 2);
+            group.add(step);
+            
+            // Add tread detail (lighter stone edge)
+            const treadGeometry = new THREE.BoxGeometry(stepWidth, stepHeight * 0.2, 0.02);
+            const tread = new THREE.Mesh(treadGeometry, lightStoneMaterial);
+            tread.position.set(0, currentHeight + stepHeight, baseSize * 0.2 + 0.01);
+            group.add(tread);
+            
+            currentHeight += stepHeight;
         }
         
-        return building;
+        const stepsTopHeight = currentHeight;
+        
+        // 4. Elevated front portico platform (where columns will sit)
+        const porticoHeight = 0.06;
+        const porticoWidth = baseSize * 0.95;
+        const porticoDepth = baseSize * 0.4;
+        const porticoGeometry = new THREE.BoxGeometry(porticoWidth, porticoHeight, porticoDepth);
+        const portico = new THREE.Mesh(porticoGeometry, lightStoneMaterial);
+        portico.position.set(0, stepsTopHeight + porticoHeight / 2, baseSize * 0.2);
+        group.add(portico);
+        
+        // Portico decorative edge molding
+        const moldingGeometry = new THREE.BoxGeometry(porticoWidth + 0.04, 0.025, porticoDepth + 0.04);
+        const molding = new THREE.Mesh(moldingGeometry, new THREE.MeshStandardMaterial({
+            color: 0xc8c8c8,
+            roughness: 0.5,
+            metalness: 0.4
+        }));
+        molding.position.set(0, stepsTopHeight + porticoHeight + 0.0125, baseSize * 0.2);
+        group.add(molding);
+        
+        const porticoTopHeight = stepsTopHeight + porticoHeight;
+        
+        // === MAIN BUILDING STRUCTURE ===
+        const mainHeight = 0.4 * scale;
+        
+        // Main building body (set back from portico)
+        const mainGeometry = new THREE.BoxGeometry(baseSize, mainHeight, baseSize * 0.6);
+        const mainMaterial = new THREE.MeshStandardMaterial({
+            color: baseColor,
+            roughness: 0.3,
+            metalness: 0.4
+        });
+        const mainBuilding = new THREE.Mesh(mainGeometry, mainMaterial);
+        mainBuilding.position.y = porticoTopHeight + mainHeight / 2;
+        group.add(mainBuilding);
+        
+        // Decorative horizontal bands on main building
+        const bandCount = 2 + tier;
+        for (let i = 0; i < bandCount; i++) {
+            const bandY = porticoTopHeight + (mainHeight / (bandCount + 1)) * (i + 1);
+            const bandGeometry = new THREE.BoxGeometry(baseSize + 0.02, 0.015, baseSize * 0.6 + 0.02);
+            const band = new THREE.Mesh(bandGeometry, new THREE.MeshStandardMaterial({
+                color: 0xd0d0d0,
+                roughness: 0.4,
+                metalness: 0.5
+            }));
+            band.position.set(0, bandY, 0);
+            group.add(band);
+        }
+        
+        // Building cornice (top decorative edge)
+        const corniceGeometry = new THREE.BoxGeometry(baseSize + 0.06, 0.04, baseSize * 0.6 + 0.06);
+        const cornice = new THREE.Mesh(corniceGeometry, new THREE.MeshStandardMaterial({
+            color: 0xdcdcdc,
+            roughness: 0.3,
+            metalness: 0.6
+        }));
+        cornice.position.y = porticoTopHeight + mainHeight + 0.02;
+        group.add(cornice);
+        
+        // === CLASSICAL COLONNADE ===
+        const columnCount = 4 + Math.floor(tier / 2);
+        const columnSpacing = (porticoWidth * 0.85) / (columnCount + 1);
+        const columnRadius = 0.025 * scale;
+        const columnHeight = mainHeight * 0.85;
+        
+        // Column base pedestals
+        const pedestalHeight = 0.04;
+        const pedestalRadius = columnRadius * 1.8;
+        
+        for (let i = 0; i < columnCount; i++) {
+            const xPos = -porticoWidth * 0.42 + columnSpacing * (i + 1);
+            const zPos = baseSize * 0.35;
+            
+            // Pedestal base
+            const pedestalGeometry = new THREE.CylinderGeometry(pedestalRadius, pedestalRadius * 1.1, pedestalHeight, 8);
+            const pedestal = new THREE.Mesh(pedestalGeometry, lightStoneMaterial);
+            pedestal.position.set(xPos, porticoTopHeight + pedestalHeight / 2, zPos);
+            group.add(pedestal);
+            
+            // Column shaft with subtle fluting
+            const columnGeometry = new THREE.CylinderGeometry(
+                columnRadius * 0.95, 
+                columnRadius, 
+                columnHeight, 
+                12
+            );
+            const columnMaterial = new THREE.MeshStandardMaterial({
+                color: accentColor,
+                roughness: 0.4,
+                metalness: 0.3
+            });
+            const column = new THREE.Mesh(columnGeometry, columnMaterial);
+            column.position.set(xPos, porticoTopHeight + pedestalHeight + columnHeight / 2, zPos);
+            group.add(column);
+            
+            // Column capital (Corinthian-style)
+            const capitalHeight = 0.06;
+            const capitalGeometry = new THREE.CylinderGeometry(
+                columnRadius * 1.8, 
+                columnRadius * 1.3, 
+                capitalHeight, 
+                8
+            );
+            const capital = new THREE.Mesh(capitalGeometry, columnMaterial);
+            capital.position.set(xPos, porticoTopHeight + pedestalHeight + columnHeight + capitalHeight / 2, zPos);
+            group.add(capital);
+            
+            // Capital decorative rings
+            for (let r = 0; r < 2; r++) {
+                const ringGeometry = new THREE.TorusGeometry(columnRadius * 1.4, columnRadius * 0.15, 8, 12);
+                const ring = new THREE.Mesh(ringGeometry, columnMaterial);
+                ring.position.set(xPos, porticoTopHeight + pedestalHeight + columnHeight + capitalHeight * 0.3 + r * capitalHeight * 0.35, zPos);
+                ring.rotation.x = Math.PI / 2;
+                group.add(ring);
+            }
+        }
+        
+        // Entablature (horizontal beam across columns)
+        const entablatureHeight = 0.08;
+        const entablatureGeometry = new THREE.BoxGeometry(porticoWidth * 0.9, entablatureHeight, porticoDepth * 0.3);
+        const entablature = new THREE.Mesh(entablatureGeometry, new THREE.MeshStandardMaterial({
+            color: accentColor,
+            roughness: 0.3,
+            metalness: 0.4
+        }));
+        entablature.position.set(0, porticoTopHeight + pedestalHeight + columnHeight + 0.06 + entablatureHeight / 2, baseSize * 0.35);
+        group.add(entablature);
+        
+        // Store final base height for tower positioning
+        const baseHeight = porticoTopHeight;
+        
+        // Central tower/rotunda (tier 2+)
+        if (tier >= 2) {
+            const towerHeight = 0.3 * scale;
+            const towerSize = baseSize * 0.5;
+            const towerGeometry = new THREE.CylinderGeometry(towerSize * 0.4, towerSize * 0.5, towerHeight, 8);
+            const towerMaterial = new THREE.MeshStandardMaterial({
+                color: baseColor,
+                roughness: 0.3,
+                metalness: 0.4
+            });
+            const tower = new THREE.Mesh(towerGeometry, towerMaterial);
+            tower.position.y = baseHeight + mainHeight + towerHeight / 2;
+            group.add(tower);
+            
+            // Windows around tower
+            const windowCount = 8;
+            for (let i = 0; i < windowCount; i++) {
+                const angle = (i / windowCount) * Math.PI * 2;
+                const windowGeometry = new THREE.BoxGeometry(0.04, towerHeight * 0.4, 0.02);
+                const windowMaterial = new THREE.MeshStandardMaterial({
+                    color: 0x87ceeb,
+                    roughness: 0.1,
+                    metalness: 0.8,
+                    emissive: 0x4a90a4,
+                    emissiveIntensity: 0.2
+                });
+                const window = new THREE.Mesh(windowGeometry, windowMaterial);
+                window.position.set(
+                    Math.cos(angle) * towerSize * 0.42,
+                    baseHeight + mainHeight + towerHeight / 2,
+                    Math.sin(angle) * towerSize * 0.42
+                );
+                window.lookAt(0, window.position.y, 0);
+                group.add(window);
+            }
+            
+            // Dome on tower (tier 3+)
+            if (tier >= 3) {
+                const domeRadius = towerSize * 0.45;
+                const domeGeometry = new THREE.SphereGeometry(domeRadius, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+                const domeMaterial = new THREE.MeshStandardMaterial({
+                    color: roofColor,
+                    roughness: 0.2,
+                    metalness: 0.7
+                });
+                const dome = new THREE.Mesh(domeGeometry, domeMaterial);
+                dome.position.y = baseHeight + mainHeight + towerHeight + 0.05;
+                group.add(dome);
+                
+                // Spire on dome (tier 4+)
+                if (tier >= 4) {
+                    const spireHeight = 0.2 * scale;
+                    const spireGeometry = new THREE.ConeGeometry(0.03, spireHeight, 8);
+                    const spireMaterial = new THREE.MeshStandardMaterial({
+                        color: roofColor,
+                        roughness: 0.1,
+                        metalness: 0.9
+                    });
+                    const spire = new THREE.Mesh(spireGeometry, spireMaterial);
+                    spire.position.y = baseHeight + mainHeight + towerHeight + domeRadius + spireHeight / 2;
+                    group.add(spire);
+                    
+                    // Ornamental sphere at top (tier 5)
+                    if (tier === 5) {
+                        const orbGeometry = new THREE.SphereGeometry(0.04, 16, 16);
+                        const orbMaterial = new THREE.MeshStandardMaterial({
+                            color: 0xffd700,
+                            roughness: 0.1,
+                            metalness: 0.95,
+                            emissive: 0xffd700,
+                            emissiveIntensity: 0.3
+                        });
+                        const orb = new THREE.Mesh(orbGeometry, orbMaterial);
+                        orb.position.y = baseHeight + mainHeight + towerHeight + domeRadius + spireHeight + 0.03;
+                        group.add(orb);
+                    }
+                }
+            }
+        }
+        
+        // Side wings (tier 3+)
+        if (tier >= 3) {
+            const wingHeight = mainHeight * 0.7;
+            const wingWidth = baseSize * 0.3;
+            const wingDepth = baseSize * 0.4;
+            
+            for (const side of [-1, 1]) {
+                const wingGeometry = new THREE.BoxGeometry(wingWidth, wingHeight, wingDepth);
+                const wing = new THREE.Mesh(wingGeometry, mainMaterial);
+                wing.position.set(
+                    side * (baseSize * 0.5 + wingWidth / 2 - 0.05),
+                    baseHeight + wingHeight / 2,
+                    0
+                );
+                group.add(wing);
+                
+                // Wing roofs
+                const roofGeometry = new THREE.ConeGeometry(wingWidth * 0.7, wingHeight * 0.3, 4);
+                const roofMaterial = new THREE.MeshStandardMaterial({
+                    color: roofColor,
+                    roughness: 0.3,
+                    metalness: 0.5
+                });
+                const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+                roof.position.set(
+                    side * (baseSize * 0.5 + wingWidth / 2 - 0.05),
+                    baseHeight + wingHeight + wingHeight * 0.15,
+                    0
+                );
+                roof.rotation.y = Math.PI / 4;
+                group.add(roof);
+                
+                // Windows on wings
+                const wingWindowCount = 3;
+                for (let i = 0; i < wingWindowCount; i++) {
+                    const windowGeometry = new THREE.BoxGeometry(0.05, wingHeight * 0.15, 0.02);
+                    const windowMaterial = new THREE.MeshStandardMaterial({
+                        color: 0x87ceeb,
+                        roughness: 0.1,
+                        metalness: 0.8
+                    });
+                    const window = new THREE.Mesh(windowGeometry, windowMaterial);
+                    window.position.set(
+                        side * (baseSize * 0.5 + wingWidth / 2 - 0.05),
+                        baseHeight + wingHeight * 0.3 + i * wingHeight * 0.2,
+                        wingDepth / 2 + 0.01
+                    );
+                    group.add(window);
+                }
+            }
+        }
+        
+        // Decorative flags (tier 4+)
+        if (tier >= 4) {
+            for (const pos of [[-baseSize * 0.35, 0], [baseSize * 0.35, 0]]) {
+                const poleHeight = 0.25;
+                const poleGeometry = new THREE.CylinderGeometry(0.01, 0.01, poleHeight, 8);
+                const poleMaterial = new THREE.MeshStandardMaterial({
+                    color: 0x333333,
+                    roughness: 0.3,
+                    metalness: 0.8
+                });
+                const pole = new THREE.Mesh(poleGeometry, poleMaterial);
+                pole.position.set(pos[0], baseHeight + mainHeight + poleHeight / 2, pos[1] + baseSize * 0.3);
+                group.add(pole);
+                
+                const flagGeometry = new THREE.PlaneGeometry(0.08, 0.05);
+                const flagMaterial = new THREE.MeshStandardMaterial({
+                    color: tier === 5 ? 0xffd700 : 0xff4444,
+                    roughness: 0.5,
+                    metalness: 0.2,
+                    side: THREE.DoubleSide
+                });
+                const flag = new THREE.Mesh(flagGeometry, flagMaterial);
+                flag.position.set(pos[0], baseHeight + mainHeight + poleHeight - 0.025, pos[1] + baseSize * 0.3);
+                flag.rotation.y = Math.PI / 2;
+                group.add(flag);
+            }
+        }
+        
+        return group;
     }
     
     /**
@@ -1242,24 +1574,34 @@ class MinuteMogul3DRenderer {
         tile.traverse((child) => {
             if (child.isMesh && child.material) {
                 if (highlighted) {
-                    // Store original emissive properties if not already stored
+                    // Store original emissive properties only if not already stored for this highlight session
                     if (!child.userData.originalEmissive) {
-                        child.userData.originalEmissive = child.material.emissive.clone();
-                        child.userData.originalEmissiveIntensity = child.material.emissiveIntensity;
+                        // Some materials might not have emissive properties initially, so we need to handle that
+                        child.userData.originalEmissive = child.material.emissive ? child.material.emissive.clone() : new THREE.Color(0x000000);
+                        child.userData.originalEmissiveIntensity = child.material.emissiveIntensity || 0;
+                        child.userData.isHighlighted = true;
                     }
 
                     // Apply highlight
                     child.material.emissive = new THREE.Color(0x3b82f6);
                     child.material.emissiveIntensity = 0.3;
                 } else {
-                    // Restore original emissive properties if they were stored
-                    if (child.userData.originalEmissive !== undefined) {
-                        child.material.emissive.copy(child.userData.originalEmissive);
-                        child.material.emissiveIntensity = child.userData.originalEmissiveIntensity;
-                    } else {
-                        // Fallback to no emissive if no original was stored
-                        child.material.emissive = new THREE.Color(0x000000);
-                        child.material.emissiveIntensity = 0;
+                    // Only restore if this mesh was actually highlighted in the current session
+                    if (child.userData.isHighlighted && child.userData.originalEmissive !== undefined) {
+                        // Check if the current emissive is the highlight color (blue)
+                        const currentEmissive = child.material.emissive.getHexString();
+                        const highlightColor = new THREE.Color(0x3b82f6).getHexString();
+
+                        if (currentEmissive === highlightColor) {
+                            // Only restore if the current emissive is our highlight color
+                            child.material.emissive.copy(child.userData.originalEmissive);
+                            child.material.emissiveIntensity = child.userData.originalEmissiveIntensity;
+
+                            // Clear the stored values to allow fresh storage on next highlight
+                            delete child.userData.originalEmissive;
+                            delete child.userData.originalEmissiveIntensity;
+                            delete child.userData.isHighlighted;
+                        }
                     }
                 }
             }
