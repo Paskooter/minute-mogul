@@ -20,6 +20,7 @@ class MinuteMogul3DRenderer {
         this.tileMap = new Map(); // Maps tile.id to 3D mesh
         this.selectedTile = null;
         this.hoveredTile = null;
+        this.gridLabels = []; // Store grid label sprites for scale updates
         
         // Camera controls
         this.cameraDistance = 15; // Closer initial zoom for better view
@@ -173,28 +174,45 @@ class MinuteMogul3DRenderer {
     createGridLabels() {
         const labelHeight = 0.1; // Height above ground
         const offset = -0.5; // Distance from grid edge
-        
+
+        // Clear existing labels
+        this.clearGridLabels();
+
         // Column letters (A-J) along the top
         for (let col = 0; col < this.gridSize; col++) {
             const letter = String.fromCharCode(65 + col); // A=65 in ASCII
-            const sprite = this.createTextSprite(letter, 0.4);
+            const sprite = this.createTextSprite(letter);
             sprite.position.set(col + 0.5, labelHeight, offset);
             this.scene.add(sprite);
+            this.gridLabels.push(sprite);
         }
-        
+
         // Row numbers (1-10) down the left side
         for (let row = 0; row < this.gridSize; row++) {
             const number = (row + 1).toString();
-            const sprite = this.createTextSprite(number, 0.4);
+            const sprite = this.createTextSprite(number);
             sprite.position.set(offset, labelHeight, row + 0.5);
             this.scene.add(sprite);
+            this.gridLabels.push(sprite);
         }
+    }
+
+    /**
+     * Clear grid labels
+     */
+    clearGridLabels() {
+        this.gridLabels.forEach(sprite => {
+            this.scene.remove(sprite);
+            sprite.material.map.dispose();
+            sprite.material.dispose();
+        });
+        this.gridLabels = [];
     }
     
     /**
      * Create a text sprite using canvas
      */
-    createTextSprite(text, size = 0.5) {
+    createTextSprite(text, size = 1) {
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
         const fontSize = 128;
@@ -227,11 +245,35 @@ class MinuteMogul3DRenderer {
         });
         
         const sprite = new THREE.Sprite(spriteMaterial);
-        sprite.scale.set(size, size, 1);
-        
+
+        // Set scale based on camera distance for constant screen size
+        this.updateSpriteScale(sprite, size);
+
         return sprite;
     }
-    
+
+    /**
+     * Update sprite scale to maintain constant screen size
+     */
+    updateSpriteScale(sprite, baseSize = 1) {
+        // For orthographic camera, scale is proportional to frustum size
+        // We want the sprite to maintain a constant screen size
+        const frustumSize = this.cameraDistance * 0.75;
+        const scale = baseSize * (frustumSize / 15); // 15 is our base frustum size
+
+        sprite.scale.set(scale, scale, 1);
+    }
+
+    /**
+     * Update all grid label scales when camera distance changes
+     */
+    updateAllGridLabelScales() {
+        // Update scale for all stored grid label sprites
+        this.gridLabels.forEach(sprite => {
+            this.updateSpriteScale(sprite, 1);
+        });
+    }
+
     updateCameraPosition() {
         const x = this.cameraTarget.x + Math.cos(this.cameraRotation) * this.cameraDistance * Math.cos(this.cameraElevation);
         const y = this.cameraTarget.y + Math.sin(this.cameraElevation) * this.cameraDistance;
@@ -964,9 +1006,9 @@ class MinuteMogul3DRenderer {
         // Reversed: scroll down (positive deltaY) = zoom in (decrease distance)
         this.cameraDistance += event.deltaY * 0.01 * zoomSpeed;
         this.cameraDistance = Math.max(10, Math.min(35, this.cameraDistance));
-        
+
         this.updateCameraPosition();
-        
+
         // Update camera frustum for orthographic
         const aspect = this.container.clientWidth / this.container.clientHeight;
         const frustumSize = this.cameraDistance * 0.75;
@@ -975,6 +1017,9 @@ class MinuteMogul3DRenderer {
         this.camera.top = frustumSize / 2;
         this.camera.bottom = frustumSize / -2;
         this.camera.updateProjectionMatrix();
+
+        // Update grid label scales to maintain constant screen size
+        this.updateAllGridLabelScales();
     }
     
     /**
@@ -1066,9 +1111,9 @@ class MinuteMogul3DRenderer {
             const delta = distance - this.lastTouchDistance;
             this.cameraDistance -= delta * 0.05;
             this.cameraDistance = Math.max(10, Math.min(35, this.cameraDistance));
-            
+
             this.updateCameraPosition();
-            
+
             // Update camera frustum
             const aspect = this.container.clientWidth / this.container.clientHeight;
             const frustumSize = this.cameraDistance * 0.75;
@@ -1077,7 +1122,10 @@ class MinuteMogul3DRenderer {
             this.camera.top = frustumSize / 2;
             this.camera.bottom = frustumSize / -2;
             this.camera.updateProjectionMatrix();
-            
+
+            // Update grid label scales to maintain constant screen size
+            this.updateAllGridLabelScales();
+
             this.lastTouchDistance = distance;
         }
     }
@@ -1221,8 +1269,11 @@ class MinuteMogul3DRenderer {
         this.camera.top = frustumSize / 2;
         this.camera.bottom = frustumSize / -2;
         this.camera.updateProjectionMatrix();
-        
+
         this.renderer.setSize(width, height);
+
+        // Update grid label scales to maintain constant screen size
+        this.updateAllGridLabelScales();
     }
     
     /**
@@ -1416,6 +1467,7 @@ class MinuteMogul3DRenderer {
      */
     dispose() {
         this.clearGrid();
+        this.clearGridLabels();
         this.renderer.dispose();
         this.container.removeChild(this.renderer.domElement);
     }
