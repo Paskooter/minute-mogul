@@ -53717,7 +53717,7 @@ class MinuteMogul3DRenderer {
         
         // Add building on top based on type
         if (type === 'home') {
-            const building = this.createHomeBuilding(level);
+            const building = this.createHomeBuilding(tileData);
             building.position.y = baseHeight;
             group.add(building);
         } else if (type === 'store') {
@@ -53749,7 +53749,8 @@ class MinuteMogul3DRenderer {
     /**
      * Create a home building that scales with level
      */
-    createHomeBuilding(level) {
+    createHomeBuilding(tileData) {
+        const { level, occupiedBy } = tileData;
         const height = 0.3 + (level * 0.15);
         const size = 0.4 + (level * 0.05);
         
@@ -53761,7 +53762,7 @@ class MinuteMogul3DRenderer {
         });
         
         const building = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(geometry, material);
-        building.position.y = height / 2;
+        building.position.set(0, height / 2, 0); // Center building on tile
         
         // Add roof
         const roofGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.ConeGeometry(size * 0.7, 0.3, 4);
@@ -53776,6 +53777,110 @@ class MinuteMogul3DRenderer {
         const group = new three__WEBPACK_IMPORTED_MODULE_0__.Group();
         group.add(building);
         group.add(roof);
+        
+        // Add driveway
+        const driveway = this.createDriveway(size);
+        group.add(driveway);
+        
+        // Add car if occupied
+        if (occupiedBy) {
+            const car = this.createCar();
+            // Move car & driveway to side of house along the wall, and rotate so they go along the house (not into it)
+
+            // Place car along the right side of the house, oriented parallel to the house wall (along Z axis)
+            car.position.set(size / 2 + 0.09, 0.01, 0); // X: at side, Z: centered
+            car.rotation.y = Math.PI / 2; // Rotate so car is parallel to house wall (along Z)
+            group.add(car);
+        }
+        
+        return group;
+    }
+    
+    /**
+     * Create a driveway for a home
+     */
+    createDriveway(houseSize) {
+        // Driveway is now along the right side of the house, parallel to the house wall (along Z axis)
+        const drivewayWidth = 0.25;  // Width along X (out from house)
+        const drivewayLength = 0.35; // Length along Z (along house wall)
+        const drivewayHeight = 0.02;
+        
+        const geometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(drivewayWidth, drivewayHeight, drivewayLength);
+        const material = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+            color: 0x4a4a4a,
+            roughness: 0.9,
+            metalness: 0.1
+        });
+        
+        // Position driveway so it sits flush with the right wall of the house, running along Z
+        // X: right edge of house + half driveway width, Z: centered
+        const driveway = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(geometry, material);
+        driveway.position.set(houseSize / 2 + drivewayWidth / 2, drivewayHeight / 2, 0);
+        // No rotation needed, as geometry is already aligned along Z
+        
+        return driveway;
+    }
+    
+    /**
+     * Create a simple car with random color
+     */
+    createCar() {
+        const carColors = [
+            0xff0000, // Red
+            //0x0000ff, // Blue
+            0xffff00, // Yellow
+            0x00ff00, // Green
+            0xff6600, // Orange
+            //0x9900ff, // Purple
+            0x00ffff, // Cyan
+            //0xff1493, // Deep Pink
+            //0x333333, // Dark Gray
+            0xffffff, // White
+            //0x8b0000, // Dark Red
+            //0x000080, // Navy
+        ];
+        
+        const randomColor = carColors[Math.floor(Math.random() * carColors.length)];
+        
+        const group = new three__WEBPACK_IMPORTED_MODULE_0__.Group();
+        
+        // Car body
+        const bodyGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(0.12, 0.06, 0.08);
+        const bodyMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+            color: randomColor,
+            roughness: 0.4,
+            metalness: 0.6
+        });
+        const body = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(bodyGeometry, bodyMaterial);
+        body.position.y = 0.03;
+        group.add(body);
+        
+        // Car cabin (top part)
+        const cabinGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.BoxGeometry(0.08, 0.04, 0.07);
+        const cabin = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(cabinGeometry, bodyMaterial);
+        cabin.position.set(0, 0.08, 0);
+        group.add(cabin);
+        
+        // Wheels
+        const wheelGeometry = new three__WEBPACK_IMPORTED_MODULE_0__.CylinderGeometry(0.02, 0.02, 0.015, 8);
+        const wheelMaterial = new three__WEBPACK_IMPORTED_MODULE_0__.MeshStandardMaterial({
+            color: 0x1a1a1a,
+            roughness: 0.8
+        });
+        
+        const wheelPositions = [
+            { x: -0.04, z: -0.035 },
+            { x: 0.04, z: -0.035 },
+            { x: -0.04, z: 0.035 },
+            { x: 0.04, z: 0.035 }
+        ];
+        
+        wheelPositions.forEach(pos => {
+            const wheel = new three__WEBPACK_IMPORTED_MODULE_0__.Mesh(wheelGeometry, wheelMaterial);
+            wheel.rotation.z = Math.PI / 2;
+            wheel.position.set(pos.x, 0.015, pos.z);
+            group.add(wheel);
+        });
         
         return group;
     }
