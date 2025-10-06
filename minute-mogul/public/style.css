@@ -358,7 +358,7 @@ body {
 	display: flex;
 	flex-direction: column;
 	gap: 20px;
-	max-width: calc(var(--grid-dimension) + 100px);
+	/*max-width: calc(var(--grid-dimension) + 100px);*/
 }
 
 .game-board-container {
@@ -2332,7 +2332,7 @@ body {
 	
 	.game-board-container-3d {
 		width: 100%;
-		max-width: 700px;
+		/*max-width: 700px;*/
 		height: 600px;
 	}
 
