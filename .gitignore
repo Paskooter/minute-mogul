@@ -1,3 +1,7 @@
-minute-mogul/public/dist/client.dev.js
-minute-mogul/public/dist/client.dev.js.map
-/dist
+node_modules
+build
+npm-debug.log
+.env
+.DS_Store
+audio
+dist/
