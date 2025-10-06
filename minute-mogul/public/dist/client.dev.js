@@ -54451,15 +54451,21 @@ class MinuteMogul3DRenderer {
             const deltaX = event.clientX - this.lastMousePos.x;
             const deltaY = event.clientY - this.lastMousePos.y;
             
+            // Calculate zoom-adjusted pan speed
+            // The frustum size determines how much world space is visible
+            const frustumSize = this.cameraDistance * 0.75;
+            const viewportHeight = this.container.clientHeight;
+            // Convert screen pixels to world units based on current zoom
+            const worldUnitsPerPixel = frustumSize / viewportHeight;
+            
             // Pan the camera - adjust for camera rotation
-            const panSpeed = 0.01;
             const cos = Math.cos(this.cameraRotation);
             const sin = Math.sin(this.cameraRotation);
             
             // Transform screen-space movement to world-space based on camera angle
             // Drag right = camera target moves left (shows more of right side)
-            this.cameraTarget.x -= (deltaX * cos + deltaY * sin) * panSpeed;
-            this.cameraTarget.z -= (-deltaX * sin + deltaY * cos) * panSpeed;
+            this.cameraTarget.x -= (deltaX * cos + deltaY * sin) * worldUnitsPerPixel;
+            this.cameraTarget.z -= (-deltaX * sin + deltaY * cos) * worldUnitsPerPixel;
             
             // Clamp to grid bounds
             this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
@@ -54570,15 +54576,21 @@ class MinuteMogul3DRenderer {
             const deltaX = this.touches[0].clientX - this.lastMousePos.x;
             const deltaY = this.touches[0].clientY - this.lastMousePos.y;
             
+            // Calculate zoom-adjusted pan speed
+            // The frustum size determines how much world space is visible
+            const frustumSize = this.cameraDistance * 0.75;
+            const viewportHeight = this.container.clientHeight;
+            // Convert screen pixels to world units based on current zoom
+            const worldUnitsPerPixel = frustumSize / viewportHeight;
+            
             // Pan the camera - adjust for camera rotation
-            const panSpeed = 0.02;
             const cos = Math.cos(this.cameraRotation);
             const sin = Math.sin(this.cameraRotation);
             
             // Transform screen-space movement to world-space based on camera angle
             // Drag right = camera target moves left (shows more of right side)
-            this.cameraTarget.x -= (deltaX * cos + deltaY * sin) * panSpeed;
-            this.cameraTarget.z -= (-deltaX * sin + deltaY * cos) * panSpeed;
+            this.cameraTarget.x -= (deltaX * cos + deltaY * sin) * worldUnitsPerPixel;
+            this.cameraTarget.z -= (-deltaX * sin + deltaY * cos) * worldUnitsPerPixel;
             
             this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
             this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
