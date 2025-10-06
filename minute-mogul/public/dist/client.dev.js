@@ -53514,8 +53514,16 @@ class MinuteMogul3DRenderer {
         this.cameraRotation = Math.PI / 4; // 45 degrees
         this.cameraElevation = Math.PI / 3.5; // ~40 degrees
         
+        // Camera movement speed
+        this.cameraPanSpeed = 0.15; // Units per frame for WASD
+        this.cameraRotationSpeed = 0.02; // Radians per frame
+        
+        // Keyboard state
+        this.keysPressed = new Set();
+        
         // Interaction state
         this.isDragging = false;
+        this.isRotating = false; // Right mouse button for camera rotation
         this.isPinching = false;
         this.isMouseDown = false; // Track actual mouse button state
         this.lastMousePos = { x: 0, y: 0 };
@@ -54729,6 +54737,9 @@ class MinuteMogul3DRenderer {
     setupEventListeners() {
         const canvas = this.renderer.domElement;
         
+        // Prevent context menu on right click
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        
         // Mouse events - attach to window for dragging outside canvas
         canvas.addEventListener('mousedown', this.onMouseDown.bind(this));
         window.addEventListener('mousemove', this.onMouseMove.bind(this));
@@ -54742,18 +54753,179 @@ class MinuteMogul3DRenderer {
         window.addEventListener('touchend', this.onTouchEnd.bind(this), { passive: false });
         canvas.addEventListener('touchcancel', this.onTouchCancel.bind(this));
         
+        // Keyboard events for desktop camera controls
+        window.addEventListener('keydown', this.onKeyDown.bind(this));
+        window.addEventListener('keyup', this.onKeyUp.bind(this));
+        
         // Window resize
         window.addEventListener('resize', this.onWindowResize.bind(this));
+    }
+    
+    /**
+     * Get camera's forward vector projected on the ground plane (for panning)
+     */
+    getCameraForwardVector() {
+        // Calculate the direction from camera to target
+        const dx = this.cameraTarget.x - this.camera.position.x;
+        const dz = this.cameraTarget.z - this.camera.position.z;
+        
+        // Normalize the vector (ignore Y component for ground-plane movement)
+        const length = Math.sqrt(dx * dx + dz * dz);
+        if (length > 0) {
+            return { x: dx / length, z: dz / length };
+        }
+        return { x: 0, z: 0 };
+    }
+    
+    /**
+     * Get camera's right vector on the ground plane (for strafing)
+     */
+    getCameraRightVector() {
+        // Right vector is perpendicular to forward vector
+        // In 2D (x,z plane): right = (forward.z, -forward.x) rotated 90 degrees
+        const forward = this.getCameraForwardVector();
+        return { x: -forward.z, z: forward.x };
+    }
+    
+    /**
+     * Keyboard down handler
+     */
+    onKeyDown(event) {
+        // Don't capture keys if user is typing in an input
+        if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') {
+            return;
+        }
+        
+        this.keysPressed.add(event.key.toLowerCase());
+    }
+    
+    /**
+     * Keyboard up handler
+     */
+    onKeyUp(event) {
+        this.keysPressed.delete(event.key.toLowerCase());
+    }
+    
+    /**
+     * Process keyboard input for camera controls
+     */
+    processKeyboardInput() {
+        if (this.keysPressed.size === 0) return;
+        
+        let cameraChanged = false;
+        
+        // WASD for panning
+        // Calculate movement vectors based on camera's current orientation
+        const panSpeed = this.cameraPanSpeed;
+        
+        // Get the camera's right and forward vectors in world space
+        // These account for both rotation and elevation
+        const forward = this.getCameraForwardVector();
+        const right = this.getCameraRightVector();
+        
+        if (this.keysPressed.has('w')) {
+            // Move forward (in direction camera is looking, projected on ground plane)
+            this.cameraTarget.x += forward.x * panSpeed;
+            this.cameraTarget.z += forward.z * panSpeed;
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('s')) {
+            // Move backward
+            this.cameraTarget.x -= forward.x * panSpeed;
+            this.cameraTarget.z -= forward.z * panSpeed;
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('a')) {
+            // Move left
+            this.cameraTarget.x -= right.x * panSpeed;
+            this.cameraTarget.z -= right.z * panSpeed;
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('d')) {
+            // Move right
+            this.cameraTarget.x += right.x * panSpeed;
+            this.cameraTarget.z += right.z * panSpeed;
+            cameraChanged = true;
+        }
+        
+        // Clamp camera target to grid bounds
+        if (cameraChanged) {
+            this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
+            this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
+        }
+        
+        // Q/E for horizontal rotation
+        const rotSpeed = this.cameraRotationSpeed;
+        if (this.keysPressed.has('q')) {
+            this.cameraRotation -= rotSpeed;
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('e')) {
+            this.cameraRotation += rotSpeed;
+            cameraChanged = true;
+        }
+        
+        // R/F for vertical rotation (elevation)
+        // Elevation limits: 
+        // - Minimum: Math.PI / 6 (30 degrees) - not too low to avoid obscuring grid
+        // - Maximum: Math.PI / 2 (90 degrees) - directly downward
+        const minElevation = Math.PI / 6;  // 30 degrees
+        const maxElevation = Math.PI / 2;  // 90 degrees (straight down)
+        
+        if (this.keysPressed.has('r')) {
+            // Increase elevation (look more downward)
+            this.cameraElevation += rotSpeed;
+            this.cameraElevation = Math.min(maxElevation, this.cameraElevation);
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('f')) {
+            // Decrease elevation (look more horizontal)
+            this.cameraElevation -= rotSpeed;
+            this.cameraElevation = Math.max(minElevation, this.cameraElevation);
+            cameraChanged = true;
+        }
+        
+        // Arrow keys for rotation (alternative to Q/E and R/F)
+        if (this.keysPressed.has('arrowleft')) {
+            this.cameraRotation -= rotSpeed;
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('arrowright')) {
+            this.cameraRotation += rotSpeed;
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('arrowup')) {
+            // Increase elevation (look more downward)
+            this.cameraElevation += rotSpeed;
+            this.cameraElevation = Math.min(maxElevation, this.cameraElevation);
+            cameraChanged = true;
+        }
+        if (this.keysPressed.has('arrowdown')) {
+            // Decrease elevation (look more horizontal)
+            this.cameraElevation -= rotSpeed;
+            this.cameraElevation = Math.max(minElevation, this.cameraElevation);
+            cameraChanged = true;
+        }
+        
+        if (cameraChanged) {
+            this.updateCameraPosition();
+        }
     }
     
     /**
      * Mouse down handler
      */
     onMouseDown(event) {
-        if (event.button === 0 || event.button === 2) { // Left or right click
-            this.isMouseDown = true;
+        this.isMouseDown = true;
+        this.lastMousePos = { x: event.clientX, y: event.clientY };
+        
+        if (event.button === 0) { // Left click - pan
             this.isDragging = true;
-            this.lastMousePos = { x: event.clientX, y: event.clientY };
+            this.isRotating = false;
+        } else if (event.button === 2) { // Right click - rotate
+            this.isDragging = false;
+            this.isRotating = true;
+            event.preventDefault(); // Prevent context menu
         }
     }
     
@@ -54762,8 +54934,9 @@ class MinuteMogul3DRenderer {
      */
     onMouseMove(event) {
         // Check if mouse button is actually down - fix stuck drag state
-        if (this.isDragging && !this.isMouseDown) {
+        if ((this.isDragging || this.isRotating) && !this.isMouseDown) {
             this.isDragging = false;
+            this.isRotating = false;
             return;
         }
         
@@ -54782,20 +54955,22 @@ class MinuteMogul3DRenderer {
             const deltaY = event.clientY - this.lastMousePos.y;
             
             // Calculate zoom-adjusted pan speed
-            // The frustum size determines how much world space is visible
             const frustumSize = this.cameraDistance * 0.75;
             const viewportHeight = this.container.clientHeight;
-            // Convert screen pixels to world units based on current zoom
             const worldUnitsPerPixel = frustumSize / viewportHeight;
             
-            // Pan the camera - adjust for camera rotation
-            const cos = Math.cos(this.cameraRotation);
-            const sin = Math.sin(this.cameraRotation);
+            // Pan the camera using camera-aware vectors
+            const forward = this.getCameraForwardVector();
+            const right = this.getCameraRightVector();
             
-            // Transform screen-space movement to world-space based on camera angle
-            // Drag right = camera target moves left (shows more of right side)
-            this.cameraTarget.x -= (deltaX * cos + deltaY * sin) * worldUnitsPerPixel;
-            this.cameraTarget.z -= (-deltaX * sin + deltaY * cos) * worldUnitsPerPixel;
+            // Transform screen-space movement to world-space
+            // Horizontal mouse movement = strafe left/right
+            // Vertical mouse movement = move forward/backward
+            const moveRight = -deltaX * worldUnitsPerPixel;
+            const moveForward = deltaY * worldUnitsPerPixel;
+            
+            this.cameraTarget.x += right.x * moveRight + forward.x * moveForward;
+            this.cameraTarget.z += right.z * moveRight + forward.z * moveForward;
             
             // Clamp to grid bounds
             this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
@@ -54803,6 +54978,36 @@ class MinuteMogul3DRenderer {
             
             this.updateCameraPosition();
             
+            this.lastMousePos = { x: event.clientX, y: event.clientY };
+        } else if (this.isRotating) {
+            const deltaX = event.clientX - this.lastMousePos.x;
+            const deltaY = event.clientY - this.lastMousePos.y;
+
+            // Mouse sensitivity for rotation
+            const mouseSensitivity = 0.005;
+
+            // Get canvas center and check if mouse is above or below it
+            const canvasRect = this.renderer.domElement.getBoundingClientRect();
+            const canvasCenterY = canvasRect.top + canvasRect.height / 2;
+            const isAboveCenter = event.clientY < canvasCenterY;
+
+            // Horizontal movement = rotate around Y axis (reverse direction if below center)
+            if (isAboveCenter) {
+                this.cameraRotation -= deltaX * mouseSensitivity;
+            } else {
+                this.cameraRotation += deltaX * mouseSensitivity; // Reverse direction
+            }
+
+            // Vertical movement = change elevation (unchanged)
+            this.cameraElevation += deltaY * mouseSensitivity;
+
+            // Clamp elevation
+            const minElevation = Math.PI / 6;  // 30 degrees
+            const maxElevation = Math.PI / 2;  // 90 degrees
+            this.cameraElevation = Math.max(minElevation, Math.min(maxElevation, this.cameraElevation));
+
+            this.updateCameraPosition();
+
             this.lastMousePos = { x: event.clientX, y: event.clientY };
         } else if (overCanvas) {
             // Check for hover only when over canvas
@@ -54816,6 +55021,7 @@ class MinuteMogul3DRenderer {
     onMouseUp() {
         this.isMouseDown = false;
         this.isDragging = false;
+        this.isRotating = false;
     }
     
     /**
@@ -54907,20 +55113,20 @@ class MinuteMogul3DRenderer {
             const deltaY = this.touches[0].clientY - this.lastMousePos.y;
             
             // Calculate zoom-adjusted pan speed
-            // The frustum size determines how much world space is visible
             const frustumSize = this.cameraDistance * 0.75;
             const viewportHeight = this.container.clientHeight;
-            // Convert screen pixels to world units based on current zoom
             const worldUnitsPerPixel = frustumSize / viewportHeight;
             
-            // Pan the camera - adjust for camera rotation
-            const cos = Math.cos(this.cameraRotation);
-            const sin = Math.sin(this.cameraRotation);
+            // Pan the camera using camera-aware vectors
+            const forward = this.getCameraForwardVector();
+            const right = this.getCameraRightVector();
             
-            // Transform screen-space movement to world-space based on camera angle
-            // Drag right = camera target moves left (shows more of right side)
-            this.cameraTarget.x -= (deltaX * cos + deltaY * sin) * worldUnitsPerPixel;
-            this.cameraTarget.z -= (-deltaX * sin + deltaY * cos) * worldUnitsPerPixel;
+            // Transform screen-space movement to world-space
+            const moveRight = -deltaX * worldUnitsPerPixel;
+            const moveForward = deltaY * worldUnitsPerPixel;
+            
+            this.cameraTarget.x += right.x * moveRight + forward.x * moveForward;
+            this.cameraTarget.z += right.z * moveRight + forward.z * moveForward;
             
             this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
             this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
@@ -55119,6 +55325,9 @@ class MinuteMogul3DRenderer {
      */
     animate() {
         requestAnimationFrame(this.animate.bind(this));
+        
+        // Process keyboard input for camera controls
+        this.processKeyboardInput();
         
         // Update hotspot particle effects
         this.animateHotspotEffects();
