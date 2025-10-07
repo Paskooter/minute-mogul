@@ -282,9 +282,13 @@ app.get('/audio/:sound', (req, res) => {
 
 app.post('/api/create-room', (req, res) => {
     try {
-        const { roomName, isPublic, maxPlayers, duration, allowMidGameJoins } = req.body;
-        console.log('Creating room:', { roomName, isPublic, maxPlayers, duration, allowMidGameJoins });
+        const { roomName, isPublic, maxPlayers, duration, allowMidGameJoins, gridSize } = req.body;
+        console.log('Creating room:', { roomName, isPublic, maxPlayers, duration, allowMidGameJoins, gridSize });
         const cleanRoomName = cleanXSS(roomName || 'Untitled Game');
+        
+        // Validate and parse grid size (default to 10 if invalid)
+        const parsedGridSize = parseInt(gridSize);
+        const validGridSize = [10, 15, 20].includes(parsedGridSize) ? parsedGridSize : 10;
         
         // Generate unique room ID
         const roomId = generateRoomId();
@@ -298,9 +302,10 @@ app.post('/api/create-room', (req, res) => {
             maxPlayers: parseInt(maxPlayers) || 8,
             duration: parseInt(duration) || 0, // 0 for free-play, otherwise number of days
             allowMidGameJoins: !!allowMidGameJoins, // Allow players to join after game starts
+            gridSize: validGridSize, // Store grid size for this room
             players: {},
             playerSlots: {}, // Track all players who have ever joined (permanent slots)
-            gameState: createGameState(),
+            gameState: createGameState(validGridSize),
             gameStarted: false,
             gameEnded: false,
             gameTimer: null,
@@ -325,8 +330,8 @@ app.post('/api/create-tutorial-room', (req, res) => {
         // Generate unique room ID
         const roomId = generateRoomId();
 
-        // Create new tutorial room
-        const gameState = createGameState();
+        // Create new tutorial room (always use 10x10 grid for tutorials)
+        const gameState = createGameState(10);
         initializeGameState(gameState);
 
         // Initialize tutorial state for the room (will be activated when player joins)
@@ -350,6 +355,7 @@ app.post('/api/create-tutorial-room', (req, res) => {
             maxPlayers: 1, // Always 1 player for tutorial
             duration: 0, // Free play for tutorial
             allowMidGameJoins: false, // Tutorial is single player only
+            gridSize: 10, // Tutorial always uses 10x10 grid
             players: {},
             playerSlots: {},
             gameState: gameState,

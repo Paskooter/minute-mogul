@@ -1250,11 +1250,11 @@ function calculateTooltipPosition(tooltip, mouseX, mouseY) {
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
     
-    // Default offset from cursor
-    let offsetX = 12;
-    let offsetY = 12;
+    // Larger offset to avoid obscuring the clicked tile
+    let offsetX = 30;
+    let offsetY = 30;
     
-    // Calculate initial position
+    // Calculate initial position (prefer bottom-right to avoid obscuring tile)
     let x = mouseX + offsetX;
     let y = mouseY + offsetY;
     
@@ -1268,14 +1268,24 @@ function calculateTooltipPosition(tooltip, mouseX, mouseY) {
         y = mouseY - tooltipHeight - offsetY; // Position above cursor
     }
     
-    // Check left boundary
+    // Check left boundary (ensure tooltip stays on screen)
     if (x < 10) {
-        x = 10;
+        // If it doesn't fit on the left, try placing it to the right with reduced offset
+        x = mouseX + 10;
+        // If still doesn't fit, center it
+        if (x + tooltipWidth > viewportWidth - 10) {
+            x = Math.max(10, (viewportWidth - tooltipWidth) / 2);
+        }
     }
     
     // Check top boundary
     if (y < 10) {
-        y = 10;
+        // If it doesn't fit above, try placing it below with reduced offset
+        y = mouseY + 10;
+        // If still doesn't fit, center it vertically
+        if (y + tooltipHeight > viewportHeight - 10) {
+            y = Math.max(10, (viewportHeight - tooltipHeight) / 2);
+        }
     }
     
     return { x, y };
@@ -1545,10 +1555,12 @@ function render(state) {
 				// Handle sticky tooltip logic
 				if (stickyTileId === tile.id) {
 					stickyTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(null);
 					hideTooltipIfNotSticky();
 				} else {
 					stickyTileId = tile.id;
 					hoverTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(stickyTileId);
 					showTileTooltip(currentState, tile, event.clientX || 0, event.clientY || 0, true, true);
 				}
 			};
@@ -1567,45 +1579,93 @@ function render(state) {
 			};
 			
 			// Add global click handler to hide tooltips when clicking outside
-			if (!tooltipHandlersSetup) {
-				tooltipHandlersSetup = true;
-				document.addEventListener('click', (ev) => {
-					const tooltip = document.getElementById('tile-tooltip');
-					if (!tooltip) return;
+			document.addEventListener('click', (ev) => {
+				const tooltip = document.getElementById('tile-tooltip');
+				if (!tooltip) return;
 
-					const insideTooltip = tooltip.contains(ev.target);
-					const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
+				const insideTooltip = tooltip.contains(ev.target);
+				const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
 
-					// Hide tooltip if clicking outside both tooltip and canvas
-					if (!insideTooltip && !insideCanvas) {
+				// Hide tooltip if clicking outside both tooltip and canvas
+				if (!insideTooltip && !insideCanvas) {
+					stickyTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(null);
+					hoverTileId = null;
+					hideTooltipIfNotSticky();
+				}
+				// Also hide tooltip if clicking inside canvas but outside grid (not on any tile)
+				else if (!insideTooltip && insideCanvas) {
+					// Use raycasting to check if click is over a tile
+					const rect = renderer3D.renderer.domElement.getBoundingClientRect();
+					const mouseX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+					const mouseY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+					// Temporarily set mouse position for raycasting
+					const oldMouse = renderer3D.mouse.clone();
+					renderer3D.mouse.set(mouseX, mouseY);
+
+					const intersectedTile = renderer3D.raycastTiles();
+
+					// Restore original mouse position
+					renderer3D.mouse.copy(oldMouse);
+
+					// If not over any tile, dismiss tooltip
+					if (!intersectedTile) {
 						stickyTileId = null;
+						if (renderer3D) renderer3D.setStickyTileId(null);
 						hoverTileId = null;
 						hideTooltipIfNotSticky();
 					}
-					// Also hide tooltip if clicking inside canvas but outside grid (not on any tile)
-					else if (!insideTooltip && insideCanvas) {
-						// Use raycasting to check if click is over a tile
-						const rect = renderer3D.renderer.domElement.getBoundingClientRect();
-						const mouseX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-						const mouseY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+				}
+			});
 
-						// Temporarily set mouse position for raycasting
-						const oldMouse = renderer3D.mouse;
-						renderer3D.mouse.set(mouseX, mouseY);
+			// Add global touch handler to hide tooltips when touching outside on mobile
+			document.addEventListener('touchend', (ev) => {
+				// Only handle single touches
+				if (ev.touches.length !== 0 || ev.changedTouches.length !== 1) return;
 
-						const intersectedTile = renderer3D.raycastTiles();
+				const tooltip = document.getElementById('tile-tooltip');
+				if (!tooltip) return;
 
-						// Restore original mouse position
-						renderer3D.mouse.copy(oldMouse);
+				const touch = ev.changedTouches[0];
+				const insideTooltip = tooltip.contains(ev.target);
+				const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
 
-						// If not over any tile, dismiss tooltip
-						if (!intersectedTile) {
-							stickyTileId = null;
-							hoverTileId = null;
-							hideTooltipIfNotSticky();
-						}
+				// Hide tooltip if touching outside both tooltip and canvas
+				if (!insideTooltip && !insideCanvas) {
+					stickyTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(null);
+					hoverTileId = null;
+					hideTooltipIfNotSticky();
+				}
+				// Also hide tooltip if touching inside canvas but outside grid (not on any tile)
+				else if (!insideTooltip && insideCanvas) {
+					// Use raycasting to check if touch is over a tile
+					const rect = renderer3D.renderer.domElement.getBoundingClientRect();
+					const mouseX = ((touch.clientX - rect.left) / rect.width) * 2 - 1;
+					const mouseY = -((touch.clientY - rect.top) / rect.height) * 2 + 1;
+
+					// Temporarily set mouse position for raycasting
+					const oldMouse = renderer3D.mouse.clone();
+					renderer3D.mouse.set(mouseX, mouseY);
+
+					const intersectedTile = renderer3D.raycastTiles();
+
+					// Restore original mouse position
+					renderer3D.mouse.copy(oldMouse);
+
+					// If not over any tile, dismiss tooltip
+					if (!intersectedTile) {
+						stickyTileId = null;
+						if (renderer3D) renderer3D.setStickyTileId(null);
+						hoverTileId = null;
+						hideTooltipIfNotSticky();
 					}
-				});
+				}
+			}, { passive: true });
+
+			if (!tooltipHandlersSetup) {
+				tooltipHandlersSetup = true;
 			}
 		}
 	}
@@ -1828,6 +1888,8 @@ function createWaitingRoomHTML() {
             padding: 30px;
             max-width: 600px;
             width: 90%;
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
             text-align: center;
             border: 1px solid var(--border-color);
         }
@@ -1876,6 +1938,22 @@ function createWaitingRoomHTML() {
             margin-bottom: 30px;
             max-height: 200px;
             overflow-y: auto;
+        }
+
+        /* Improved scrolling for mobile */
+        @media (max-width: 768px) {
+            .waiting-room-container {
+                max-height: calc(100vh - 20px);
+                padding: 20px;
+            }
+
+            .chat-messages {
+                height: 150px;
+            }
+
+            #players-container {
+                max-height: 150px;
+            }
         }
         
         .player-item {
@@ -1949,6 +2027,25 @@ function createWaitingRoomHTML() {
         
         .btn-secondary:hover {
             background: #666;
+        }
+
+        /* Custom scrollbar for waiting room */
+        .waiting-room-container::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .waiting-room-container::-webkit-scrollbar-track {
+            background: var(--surface-bg);
+            border-radius: 4px;
+        }
+
+        .waiting-room-container::-webkit-scrollbar-thumb {
+            background: var(--text-muted);
+            border-radius: 4px;
+        }
+
+        .waiting-room-container::-webkit-scrollbar-thumb:hover {
+            background: var(--text-secondary);
         }
         
         /* Chat Styles */
@@ -3017,7 +3114,71 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMarketplaceControls();
     setupListPropertyControls();
     setupCityHallControls();
+
+    // Add touch support for mobile devices
+    setupTouchSupport();
 });
+
+// Touch support for mobile devices
+function setupTouchSupport() {
+    let touchStartTarget = null;
+    let touchStartTime = 0;
+    const maxTouchTime = 500; // Maximum time for a tap (ms)
+    const maxTouchDistance = 10; // Maximum movement for a tap (px)
+
+    document.addEventListener('touchstart', (event) => {
+        // Only handle single touches
+        if (event.touches.length === 1) {
+            touchStartTarget = event.target;
+            touchStartTime = Date.now();
+
+            // Store initial touch position
+            touchStartTarget._touchStartX = event.touches[0].clientX;
+            touchStartTarget._touchStartY = event.touches[0].clientY;
+        }
+    }, { passive: true });
+
+    document.addEventListener('touchend', (event) => {
+        // Only handle single touches that started on interactive elements
+        if (event.touches.length === 0 && touchStartTarget && event.changedTouches.length === 1) {
+            const touchEnd = event.changedTouches[0];
+            const touchDuration = Date.now() - touchStartTime;
+            const touchDistance = Math.sqrt(
+                Math.pow(touchEnd.clientX - touchStartTarget._touchStartX, 2) +
+                Math.pow(touchEnd.clientY - touchStartTarget._touchStartY, 2)
+            );
+
+            // Check if this was a tap (not a drag or scroll)
+            if (touchDuration < maxTouchTime && touchDistance < maxTouchDistance) {
+                // Don't interfere with canvas interactions (which handle their own touch events)
+                if (touchStartTarget.tagName !== 'CANVAS' &&
+                    !touchStartTarget.closest('#game-container-3d') &&
+                    !touchStartTarget.closest('.game-board-container-3d')) {
+
+                    // Simulate click event on the target element
+                    const clickEvent = new MouseEvent('click', {
+                        bubbles: true,
+                        cancelable: true,
+                        clientX: touchEnd.clientX,
+                        clientY: touchEnd.clientY
+                    });
+
+                    touchStartTarget.dispatchEvent(clickEvent);
+                }
+            }
+
+            // Clean up
+            touchStartTarget = null;
+            touchStartTime = 0;
+        }
+    }, { passive: true });
+
+    // Clean up touch data on touchcancel
+    document.addEventListener('touchcancel', () => {
+        touchStartTarget = null;
+        touchStartTime = 0;
+    }, { passive: true });
+}
 
 // ===== CITY HALL FUNCTIONALITY =====
 
@@ -3740,6 +3901,7 @@ function disableGameInteractions() {
     
     // Clear any sticky tile selection
     stickyTileId = null;
+    if (renderer3D) renderer3D.setStickyTileId(null);
     hoverTileId = null;
 }
 

@@ -1,15 +1,17 @@
-const { resetDailyStoreMetrics, ALLOWANCE_MIN, ALLOWANCE_MAX, GRID_SIZE, ALLOWANCE_MAX_BUFFED, updateHeatmap, updateMarketConditions, CITY_HALL_TIERS, getCityHallTier, getNextCityHallTier, getTileById } = require('./gameState');
+const { resetDailyStoreMetrics, ALLOWANCE_MIN, ALLOWANCE_MAX, ALLOWANCE_MAX_BUFFED, updateHeatmap, updateMarketConditions, CITY_HALL_TIERS, getCityHallTier, getNextCityHallTier, getTileById } = require('./gameState');
 
 function getTile(r, c, gameState) {
 	return gameState.grid?.[r]?.[c] || null;
 }
 
-function inBounds(r, c) {
-	return r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE;
+function inBounds(r, c, gameState) {
+	const gridSize = gameState.gridSize || 10;
+	return r >= 0 && r < gridSize && c >= 0 && c < gridSize;
 }
 
 function ownsRow(ownerId, row, gameState) {
-	for (let c = 0; c < GRID_SIZE; c += 1) {
+	const gridSize = gameState.gridSize || 10;
+	for (let c = 0; c < gridSize; c += 1) {
 		const t = getTile(row, c, gameState);
 		if (!t || t.ownerId !== ownerId) return false;
 	}
@@ -17,7 +19,8 @@ function ownsRow(ownerId, row, gameState) {
 }
 
 function ownsCol(ownerId, col, gameState) {
-	for (let r = 0; r < GRID_SIZE; r += 1) {
+	const gridSize = gameState.gridSize || 10;
+	for (let r = 0; r < gridSize; r += 1) {
 		const t = getTile(r, col, gameState);
 		if (!t || t.ownerId !== ownerId) return false;
 	}
@@ -25,7 +28,7 @@ function ownsCol(ownerId, col, gameState) {
 }
 
 function ownsBlock2x2(ownerId, topLeftR, topLeftC, gameState) {
-	if (!inBounds(topLeftR, topLeftC) || !inBounds(topLeftR + 1, topLeftC + 1)) return false;
+	if (!inBounds(topLeftR, topLeftC, gameState) || !inBounds(topLeftR + 1, topLeftC + 1, gameState)) return false;
 	const cells = [
 		getTile(topLeftR, topLeftC, gameState),
 		getTile(topLeftR, topLeftC + 1, gameState),
@@ -40,7 +43,7 @@ function hasAdjacentSameOwner(ownerId, r, c, gameState) {
 	for (const [dr, dc] of dirs) {
 		const nr = r + dr;
 		const nc = c + dc;
-		if (!inBounds(nr, nc)) continue;
+		if (!inBounds(nr, nc, gameState)) continue;
 		const n = getTile(nr, nc, gameState);
 		if (n && n.ownerId === ownerId && ownerId && ownerId !== 'natural') return true;
 	}
@@ -77,8 +80,9 @@ function computeMonopolyInfo(r, c, gameState) {
 }
 
 function recomputeMonopolyFlags(gameState) {
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+	const gridSize = gameState.gridSize || 10;
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			const info = computeMonopolyInfo(r, c, gameState);
 			const t = getTile(r, c, gameState);
 			if (!t) continue;
@@ -91,9 +95,10 @@ function recomputeMonopolyFlags(gameState) {
 }
 
 function isHomeBuffedByWorkplace(r, c, gameState) {
+	const gridSize = gameState.gridSize || 10;
 	// check any workplace in Manhattan radius 2
-	for (let rr = Math.max(0, r - 2); rr <= Math.min(GRID_SIZE - 1, r + 2); rr += 1) {
-		for (let cc = Math.max(0, c - 2); cc <= Math.min(GRID_SIZE - 1, c + 2); cc += 1) {
+	for (let rr = Math.max(0, r - 2); rr <= Math.min(gridSize - 1, r + 2); rr += 1) {
+		for (let cc = Math.max(0, c - 2); cc <= Math.min(gridSize - 1, c + 2); cc += 1) {
 			if (Math.abs(rr - r) + Math.abs(cc - c) <= 2) {
 				const t = getTile(rr, cc, gameState);
 				if (t && t.type === 'workplace') return true;
@@ -104,13 +109,14 @@ function isHomeBuffedByWorkplace(r, c, gameState) {
 }
 
 function findContiguousHomeGroups(ownerId, gameState) {
+	const gridSize = gameState.gridSize || 10;
 	const visited = new Set();
 	const groups = [];
 	
 	// Find all homes and apartments owned by this player
 	const playerProperties = [];
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			const tile = getTile(r, c, gameState);
 			if (tile && (tile.type === 'home' || tile.type === 'apartment') && tile.ownerId === ownerId) {
 				playerProperties.push({ r, c, tile });
@@ -142,8 +148,8 @@ function findContiguousHomeGroups(ownerId, gameState) {
 				];
 
 				for (const neighbor of neighbors) {
-					if (neighbor.r >= 0 && neighbor.r < GRID_SIZE &&
-						neighbor.c >= 0 && neighbor.c < GRID_SIZE) {
+					if (neighbor.r >= 0 && neighbor.r < gridSize &&
+						neighbor.c >= 0 && neighbor.c < gridSize) {
 						const neighborTile = getTile(neighbor.r, neighbor.c, gameState);
 						const neighborKey = `${neighbor.r}-${neighbor.c}`;
 
@@ -169,9 +175,10 @@ function calculateHomeDesirabilityScore(homeR, homeC, homeTile, citizenAllowance
 	const quality = (homeTile.level || 1) * 10;
 	
 	// Nearby store score (same logic as home-seeking)
+	const gridSize = gameState.gridSize || 10;
 	let nearbyStores = 0;
-	for (let rr = Math.max(0, homeR - 3); rr <= Math.min(GRID_SIZE - 1, homeR + 3); rr += 1) {
-		for (let cc = Math.max(0, homeC - 3); cc <= Math.min(GRID_SIZE - 1, homeC + 3); cc += 1) {
+	for (let rr = Math.max(0, homeR - 3); rr <= Math.min(gridSize - 1, homeR + 3); rr += 1) {
+		for (let cc = Math.max(0, homeC - 3); cc <= Math.min(gridSize - 1, homeC + 3); cc += 1) {
 			const s = getTile(rr, cc, gameState);
 			if (s && s.type === 'store' && s.ownerId && s.ownerId !== 'natural' && !s.closed) {
 				const dist = Math.abs(rr - homeR) + Math.abs(cc - homeC);
@@ -215,9 +222,10 @@ function evaluateHomeMoveOpportunity(citizen, currentCash, gameState) {
 	// Find all available alternative homes
 	let bestAlternative = null;
 	let bestScore = currentScore;
+	const gridSize = gameState.gridSize || 10;
 	
-		for (let r = 0; r < GRID_SIZE; r += 1) {
-			for (let c = 0; c < GRID_SIZE; c += 1) {
+		for (let r = 0; r < gridSize; r += 1) {
+			for (let c = 0; c < gridSize; c += 1) {
 				const tile = getTile(r, c, gameState);
 				// Ensure the home is truly vacant and not the citizen's current home
 				if (tile && tile.type === 'home' && !tile.occupiedBy && tile.ownerId && tile.rent >= 10 && tile.id !== currentHomeId) {
@@ -337,10 +345,11 @@ function processHomelessHousing(gameState) {
 			let best = null;
 			// Homeless citizens can only afford homes with rent ≤ ALLOWANCE_MIN ($20)
 			const maxAffordableRent = ALLOWANCE_MIN;
+			const gridSize = gameState.gridSize || 10;
 			
 			// Look for homes within affordable range
-			for (let r = 0; r < GRID_SIZE; r += 1) {
-				for (let c = 0; c < GRID_SIZE; c += 1) {
+			for (let r = 0; r < gridSize; r += 1) {
+				for (let c = 0; c < gridSize; c += 1) {
 					const t = getTile(r, c, gameState);
 
 					// Check for regular homes
@@ -348,8 +357,8 @@ function processHomelessHousing(gameState) {
 						// Score = quality - rent + nearby store score
 						const quality = (t.level || 1) * 10;
 						let nearby = 0;
-						for (let rr = Math.max(0, r - 3); rr <= Math.min(GRID_SIZE - 1, r + 3); rr += 1) {
-							for (let cc = Math.max(0, c - 3); cc <= Math.min(GRID_SIZE - 1, c + 3); cc += 1) {
+						for (let rr = Math.max(0, r - 3); rr <= Math.min(gridSize - 1, r + 3); rr += 1) {
+							for (let cc = Math.max(0, c - 3); cc <= Math.min(gridSize - 1, c + 3); cc += 1) {
 								const s = getTile(rr, cc, gameState);
 								if (s && s.type === 'store' && s.ownerId && s.ownerId !== 'natural' && !s.closed) {
 									const dist = Math.abs(rr - r) + Math.abs(cc - c);
@@ -372,8 +381,8 @@ function processHomelessHousing(gameState) {
 								// Score = quality - rent + nearby store score (same as homes)
 								const quality = (t.level || 1) * 10;
 								let nearby = 0;
-								for (let rr = Math.max(0, r - 3); rr <= Math.min(GRID_SIZE - 1, r + 3); rr += 1) {
-									for (let cc = Math.max(0, c - 3); cc <= Math.min(GRID_SIZE - 1, c + 3); cc += 1) {
+								for (let rr = Math.max(0, r - 3); rr <= Math.min(gridSize - 1, r + 3); rr += 1) {
+									for (let cc = Math.max(0, c - 3); cc <= Math.min(gridSize - 1, c + 3); cc += 1) {
 										const s = getTile(rr, cc, gameState);
 										if (s && s.type === 'store' && s.ownerId && s.ownerId !== 'natural' && !s.closed) {
 											const dist = Math.abs(rr - r) + Math.abs(cc - c);
@@ -505,18 +514,20 @@ function startGameLoop(io, roomId, gameState, endGameCallback = null) {
 function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 	gameState.day += 1;
 	const numPlayers = Object.keys(gameState.players).length;
+	const gridSize = gameState.gridSize || 10; // Get grid size for this game
 	if (process.env.DEBUG === 'TRUE') console.log(`[GameLoop] Room ${roomId} Day ${gameState.day} — Players: ${numPlayers}`);
 
 	// Check if game should end (max days reached)
 	if (gameState.maxDays && gameState.day >= gameState.maxDays) {
 		if (process.env.DEBUG === 'TRUE') console.log(`[GameLoop] Room ${roomId} reached max days (${gameState.maxDays}), ending game`);
 		
-		// Calculate final leaderboard before ending
-		const scores = [];
-		for (const pid of Object.keys(gameState.players)) {
-			let propertyValue = 0;
-			for (let r = 0; r < GRID_SIZE; r += 1) {
-				for (let c = 0; c < GRID_SIZE; c += 1) {
+	// Calculate final leaderboard before ending
+	const scores = [];
+	for (const pid of Object.keys(gameState.players)) {
+		let propertyValue = 0;
+		const gridSize = gameState.gridSize || 10;
+		for (let r = 0; r < gridSize; r += 1) {
+			for (let c = 0; c < gridSize; c += 1) {
 					const t = getTile(r, c, gameState);
 					if (t && t.ownerId === pid) propertyValue += (t.value || 0);
 				}
@@ -559,8 +570,8 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 			gameState.actionLog.unshift({ at: Date.now(), type: 'event', event: 'Recession', duration: 3 });
 		} else if (roll < 0.8) {
 			// hotspot 2x2
-			const rr = Math.max(0, Math.min(GRID_SIZE - 2, Math.floor(Math.random() * GRID_SIZE)));
-			const cc = Math.max(0, Math.min(GRID_SIZE - 2, Math.floor(Math.random() * GRID_SIZE)));
+			const rr = Math.max(0, Math.min(gridSize - 2, Math.floor(Math.random() * gridSize)));
+			const cc = Math.max(0, Math.min(gridSize - 2, Math.floor(Math.random() * gridSize)));
 			gameState.currentEvent = { type: 'hotspot', expiresDay: gameState.day + 5, params: { hotRow: rr, hotCol: cc } };
 			gameState.actionLog.unshift({ at: Date.now(), type: 'event', event: 'Gentrification Hotspot', duration: 5, area: `${rr},${cc}` });
 		} else {
@@ -581,8 +592,8 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 	}
 
 			// Reset per-tile daily metrics
-			for (let r = 0; r < GRID_SIZE; r += 1) {
-					for (let c = 0; c < GRID_SIZE; c += 1) {
+			for (let r = 0; r < gridSize; r += 1) {
+					for (let c = 0; c < gridSize; c += 1) {
 							const t = getTile(r, c, gameState);
 							if (!t) continue;
 							if (t.type === 'store') {
@@ -748,10 +759,10 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 
 		// multi-store shopping: visit up to 3 attractive stores within radius 3
 		if (cash > 0) {
-			const basePos = citizen.homeTileId ? citizen.homeTileId.split('-').map((x) => Number(x)) : [Math.floor(GRID_SIZE / 2), Math.floor(GRID_SIZE / 2)];
+			const basePos = citizen.homeTileId ? citizen.homeTileId.split('-').map((x) => Number(x)) : [Math.floor(gridSize / 2), Math.floor(gridSize / 2)];
 			const candidates = [];
-				for (let rr = 0; rr < GRID_SIZE; rr += 1) {
-					for (let cc = 0; cc < GRID_SIZE; cc += 1) {
+				for (let rr = 0; rr < gridSize; rr += 1) {
+					for (let cc = 0; cc < gridSize; cc += 1) {
 						const t = getTile(rr, cc, gameState);
 					if (t && t.type === 'store' && t.ownerId && !t.closed) {
 						const dist = Math.abs(basePos[0] - rr) + Math.abs(basePos[1] - cc);
@@ -861,8 +872,8 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 			}
 			
 			// Process any remaining properties (shouldn't happen with the new system, but safety check)
-			for (let r = 0; r < GRID_SIZE; r += 1) {
-					for (let c = 0; c < GRID_SIZE; c += 1) {
+			for (let r = 0; r < gridSize; r += 1) {
+					for (let c = 0; c < gridSize; c += 1) {
 							const t = getTile(r, c, gameState);
 							if (t && (t.type === 'home' || t.type === 'apartment') && t.ownerId && gameState.players[t.ownerId] && !processedProperties.has(`${r}-${c}`)) {
 									// Fallback to individual maintenance
@@ -884,8 +895,8 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 			}
 			
 			// Store rent/closure logic continues unchanged
-			for (let r = 0; r < GRID_SIZE; r += 1) {
-					for (let c = 0; c < GRID_SIZE; c += 1) {
+			for (let r = 0; r < gridSize; r += 1) {
+					for (let c = 0; c < gridSize; c += 1) {
 							const t = getTile(r, c, gameState);
 							if (t && t.type === 'store' && t.ownerId) {
 									const owner = gameState.players[t.ownerId];
@@ -926,8 +937,8 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 			}
 
 			// push home and apartment rent earnings to history
-			for (let r = 0; r < GRID_SIZE; r += 1) {
-					for (let c = 0; c < GRID_SIZE; c += 1) {
+			for (let r = 0; r < gridSize; r += 1) {
+					for (let c = 0; c < gridSize; c += 1) {
 							const t = getTile(r, c, gameState);
 							if (t && (t.type === 'home' || t.type === 'apartment')) {
 									const rentEarned = t.dailyRentCollected || 0;
@@ -948,8 +959,8 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 			const scores = [];
 			for (const pid of Object.keys(gameState.players)) {
 					let propertyValue = 0;
-					for (let r = 0; r < GRID_SIZE; r += 1) {
-							for (let c = 0; c < GRID_SIZE; c += 1) {
+					for (let r = 0; r < gridSize; r += 1) {
+							for (let c = 0; c < gridSize; c += 1) {
 									const t = getTile(r, c, gameState);
 									if (t && t.ownerId === pid) propertyValue += (t.value || 0);
 							}
@@ -1002,8 +1013,8 @@ function processDayCycleOld(gameState, roomId = null) {
 			gameState.actionLog.unshift({ at: Date.now(), type: 'event', event: 'Recession', duration: 3 });
 		} else if (roll < 0.8) {
 			// hotspot 2x2
-			const rr = Math.max(0, Math.min(GRID_SIZE - 2, Math.floor(Math.random() * GRID_SIZE)));
-			const cc = Math.max(0, Math.min(GRID_SIZE - 2, Math.floor(Math.random() * GRID_SIZE)));
+			const rr = Math.max(0, Math.min(gridSize - 2, Math.floor(Math.random() * gridSize)));
+			const cc = Math.max(0, Math.min(gridSize - 2, Math.floor(Math.random() * gridSize)));
 			gameState.currentEvent = { type: 'hotspot', expiresDay: gameState.day + 5, params: { hotRow: rr, hotCol: cc } };
 			gameState.actionLog.unshift({ at: Date.now(), type: 'event', event: 'Gentrification Hotspot', duration: 5, area: `${rr},${cc}` });
 		} else {
@@ -1024,8 +1035,8 @@ function processDayCycleOld(gameState, roomId = null) {
 	}
 
     // Reset per-tile daily metrics
-    for (let r = 0; r < GRID_SIZE; r += 1) {
-        for (let c = 0; c < GRID_SIZE; c += 1) {
+    for (let r = 0; r < gridSize; r += 1) {
+        for (let c = 0; c < gridSize; c += 1) {
             const t = getTile(r, c, gameState);
             if (!t) continue;
             if (t.type === 'store') {
@@ -1149,10 +1160,10 @@ function processDayCycleOld(gameState, roomId = null) {
 
 		// multi-store shopping: visit up to 3 attractive stores within radius 3
 		if (cash > 0) {
-			const basePos = citizen.homeTileId ? citizen.homeTileId.split('-').map((x) => Number(x)) : [Math.floor(GRID_SIZE / 2), Math.floor(GRID_SIZE / 2)];
+			const basePos = citizen.homeTileId ? citizen.homeTileId.split('-').map((x) => Number(x)) : [Math.floor(gridSize / 2), Math.floor(gridSize / 2)];
 			const candidates = [];
-				for (let rr = 0; rr < GRID_SIZE; rr += 1) {
-					for (let cc = 0; cc < GRID_SIZE; cc += 1) {
+				for (let rr = 0; rr < gridSize; rr += 1) {
+					for (let cc = 0; cc < gridSize; cc += 1) {
 						const t = getTile(rr, cc, gameState);
 					if (t && t.type === 'store' && t.ownerId && !t.closed) {
 						const dist = Math.abs(basePos[0] - rr) + Math.abs(basePos[1] - cc);
@@ -1237,8 +1248,8 @@ function processDayCycleOld(gameState, roomId = null) {
     }
     
     // Process any remaining homes (shouldn't happen with the new system, but safety check)
-    for (let r = 0; r < GRID_SIZE; r += 1) {
-        for (let c = 0; c < GRID_SIZE; c += 1) {
+    for (let r = 0; r < gridSize; r += 1) {
+        for (let c = 0; c < gridSize; c += 1) {
             const t = getTile(r, c, gameState);
             if (t && t.type === 'home' && t.ownerId && gameState.players[t.ownerId] && !processedHomes.has(`${r}-${c}`)) {
                 // Fallback to individual maintenance (isolated home)
@@ -1252,8 +1263,8 @@ function processDayCycleOld(gameState, roomId = null) {
     }
     
     // Store rent/closure logic continues unchanged
-    for (let r = 0; r < GRID_SIZE; r += 1) {
-        for (let c = 0; c < GRID_SIZE; c += 1) {
+    for (let r = 0; r < gridSize; r += 1) {
+        for (let c = 0; c < gridSize; c += 1) {
             const t = getTile(r, c, gameState);
             if (t && t.type === 'store' && t.ownerId) {
                 const owner = gameState.players[t.ownerId];
@@ -1294,8 +1305,8 @@ function processDayCycleOld(gameState, roomId = null) {
     }
 
     // push home rent earnings to history
-    for (let r = 0; r < GRID_SIZE; r += 1) {
-        for (let c = 0; c < GRID_SIZE; c += 1) {
+    for (let r = 0; r < gridSize; r += 1) {
+        for (let c = 0; c < gridSize; c += 1) {
             const t = getTile(r, c, gameState);
             if (t && t.type === 'home') {
                 const rentEarned = t.dailyRentCollected || 0;
@@ -1316,8 +1327,8 @@ function processDayCycleOld(gameState, roomId = null) {
     const scores = [];
     for (const pid of Object.keys(gameState.players)) {
         let propertyValue = 0;
-        for (let r = 0; r < GRID_SIZE; r += 1) {
-            for (let c = 0; c < GRID_SIZE; c += 1) {
+        for (let r = 0; r < gridSize; r += 1) {
+            for (let c = 0; c < gridSize; c += 1) {
                 const t = getTile(r, c, gameState);
                 if (t && t.ownerId === pid) propertyValue += (t.value || 0);
             }

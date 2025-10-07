@@ -53501,15 +53501,17 @@ class MinuteMogul3DRenderer {
         this.mouse = new three__WEBPACK_IMPORTED_MODULE_0__.Vector2();
         
         // Grid and tile objects
-        this.gridSize = 10;
+        this.gridSize = 10; // Default size, will be updated when game state is loaded
         this.tileSize = 1;
         this.tileMap = new Map(); // Maps tile.id to 3D mesh
         this.selectedTile = null;
         this.hoveredTile = null;
+        this.stickyTile = null; // Currently highlighted sticky tile
+        this.stickyTileId = null; // ID of the tile with sticky tooltip
         this.gridLabels = []; // Store grid label sprites for scale updates
         
         // Camera controls
-        this.cameraDistance = 15; // Closer initial zoom for better view
+        this.cameraDistance = 15; // Initial zoom, will be adjusted for grid size
         this.cameraTarget = new three__WEBPACK_IMPORTED_MODULE_0__.Vector3(this.gridSize / 2, 0, this.gridSize / 2);
         this.cameraRotation = Math.PI / 4; // 45 degrees
         this.cameraElevation = Math.PI / 3.5; // ~40 degrees
@@ -53526,8 +53528,11 @@ class MinuteMogul3DRenderer {
         this.isRotating = false; // Right mouse button for camera rotation
         this.isPinching = false;
         this.isMouseDown = false; // Track actual mouse button state
+        this.wasDragging = false; // Track if user actually performed a drag operation
         this.lastMousePos = { x: 0, y: 0 };
+        this.mouseDownPos = { x: 0, y: 0 }; // Store initial mouse down position
         this.lastTouchDistance = 0;
+        this.lastTouchMidpoint = null; // Store midpoint for two-finger rotation
         this.touches = [];
         
         // Hotspot effect system
@@ -53610,6 +53615,44 @@ class MinuteMogul3DRenderer {
             `;
             throw error;
         }
+    }
+    
+    /**
+     * Update grid size and adjust camera accordingly
+     */
+    setGridSize(newGridSize) {
+        if (this.gridSize === newGridSize) return; // No change needed
+        
+        const oldGridSize = this.gridSize;
+        this.gridSize = newGridSize;
+        
+        // Adjust camera distance based on grid size
+        // Larger grids need more distance to see everything
+        // Base distance: 15 for 10x10, scale proportionally
+        this.cameraDistance = 15 * (newGridSize / 10);
+        
+        // Update camera target to center of new grid
+        this.cameraTarget.set(newGridSize / 2, 0, newGridSize / 2);
+        this.updateCameraPosition();
+        
+        // Clear and recreate grid base if scene exists
+        if (this.scene) {
+            // Remove old grid base and grid helper
+            const objectsToRemove = [];
+            this.scene.traverse((child) => {
+                if (child instanceof three__WEBPACK_IMPORTED_MODULE_0__.Mesh && 
+                    (child.geometry instanceof three__WEBPACK_IMPORTED_MODULE_0__.PlaneGeometry || 
+                     child instanceof three__WEBPACK_IMPORTED_MODULE_0__.GridHelper)) {
+                    objectsToRemove.push(child);
+                }
+            });
+            objectsToRemove.forEach(obj => this.scene.remove(obj));
+            
+            // Recreate grid base with new size
+            this.createGridBase();
+        }
+        
+        console.log(`Grid size updated from ${oldGridSize}x${oldGridSize} to ${newGridSize}x${newGridSize}`);
     }
     
     setupLighting() {
@@ -54696,6 +54739,11 @@ class MinuteMogul3DRenderer {
     renderGrid(gameState, getOwnerColor) {
         const grid = gameState.grid;
         
+        // Update grid size if it changed
+        if (gameState.gridSize && gameState.gridSize !== this.gridSize) {
+            this.setGridSize(gameState.gridSize);
+        }
+
         for (let r = 0; r < grid.length; r++) {
             for (let c = 0; c < grid[r].length; c++) {
                 const tile = grid[r][c];
@@ -54703,7 +54751,20 @@ class MinuteMogul3DRenderer {
                 this.createOrUpdateTile({ ...tile, row: r, col: c }, ownerColor);
             }
         }
-        
+
+        // Update sticky tile highlighting if needed
+        if (this.stickyTileId) {
+            this.tileMap.forEach((mesh, tileId) => {
+                if (tileId === this.stickyTileId && mesh !== this.stickyTile) {
+                    this.stickyTile = mesh;
+                    this.setTileHighlight(mesh, true);
+                }
+            });
+        }
+
+        // Ensure sticky highlighting is maintained after grid update
+        this.maintainStickyHighlighting();
+
         // Update gentrification hotspot effects
         this.updateHotspotEffect(gameState);
     }
@@ -54726,7 +54787,11 @@ class MinuteMogul3DRenderer {
             });
         });
         this.tileMap.clear();
-        
+
+        // Clear sticky tile state
+        this.stickyTile = null;
+        this.stickyTileId = null;
+
         // Clear hotspot effects
         this.clearHotspotEffects();
     }
@@ -54816,7 +54881,11 @@ class MinuteMogul3DRenderer {
         
         // WASD for panning
         // Calculate movement vectors based on camera's current orientation
-        const panSpeed = this.cameraPanSpeed;
+        // Pan speed is proportional to camera distance (zoom level)
+        // Base speed of 0.15 at distance 15, scales proportionally
+        const baseDistance = 15;
+        const baseSpeed = 0.15;
+        const panSpeed = baseSpeed * (this.cameraDistance / baseDistance);
         
         // Get the camera's right and forward vectors in world space
         // These account for both rotation and elevation
@@ -54917,8 +54986,10 @@ class MinuteMogul3DRenderer {
      */
     onMouseDown(event) {
         this.isMouseDown = true;
+        this.mouseDownPos = { x: event.clientX, y: event.clientY };
         this.lastMousePos = { x: event.clientX, y: event.clientY };
-        
+        this.wasDragging = false; // Reset drag flag for new interaction
+
         if (event.button === 0) { // Left click - pan
             this.isDragging = true;
             this.isRotating = false;
@@ -54953,31 +55024,36 @@ class MinuteMogul3DRenderer {
         if (this.isDragging) {
             const deltaX = event.clientX - this.lastMousePos.x;
             const deltaY = event.clientY - this.lastMousePos.y;
-            
+
+            // Mark as actually dragging if there's significant movement
+            if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) {
+                this.wasDragging = true;
+            }
+
             // Calculate zoom-adjusted pan speed
             const frustumSize = this.cameraDistance * 0.75;
             const viewportHeight = this.container.clientHeight;
             const worldUnitsPerPixel = frustumSize / viewportHeight;
-            
+
             // Pan the camera using camera-aware vectors
             const forward = this.getCameraForwardVector();
             const right = this.getCameraRightVector();
-            
+
             // Transform screen-space movement to world-space
             // Horizontal mouse movement = strafe left/right
             // Vertical mouse movement = move forward/backward
             const moveRight = -deltaX * worldUnitsPerPixel;
             const moveForward = deltaY * worldUnitsPerPixel;
-            
+
             this.cameraTarget.x += right.x * moveRight + forward.x * moveForward;
             this.cameraTarget.z += right.z * moveRight + forward.z * moveForward;
-            
+
             // Clamp to grid bounds
             this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
             this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
-            
+
             this.updateCameraPosition();
-            
+
             this.lastMousePos = { x: event.clientX, y: event.clientY };
         } else if (this.isRotating) {
             const deltaX = event.clientX - this.lastMousePos.x;
@@ -55051,17 +55127,56 @@ class MinuteMogul3DRenderer {
     }
     
     /**
+     * Project 3D world position to screen coordinates
+     */
+    worldToScreen(worldX, worldY, worldZ) {
+        const vector = new three__WEBPACK_IMPORTED_MODULE_0__.Vector3(worldX, worldY, worldZ);
+        vector.project(this.camera);
+
+        // Convert normalized device coordinates to screen space
+        const widthHalf = this.container.clientWidth / 2;
+        const heightHalf = this.container.clientHeight / 2;
+
+        const rect = this.renderer.domElement.getBoundingClientRect();
+
+        return {
+            x: (vector.x * widthHalf) + widthHalf + rect.left,
+            y: -(vector.y * heightHalf) + heightHalf + rect.top
+        };
+    }
+
+    /**
      * Click handler
      */
     onClick(event) {
-        if (Math.abs(event.clientX - this.lastMousePos.x) > 5 || 
-            Math.abs(event.clientY - this.lastMousePos.y) > 5) {
+        // Don't trigger click if user was actually dragging
+        if (this.wasDragging) {
             return; // Was dragging, not a click
         }
-        
+
         const intersectedTile = this.raycastTiles();
         if (intersectedTile && this.onTileClick) {
-            this.onTileClick(intersectedTile.userData.tileData, event);
+            const tileData = intersectedTile.userData.tileData;
+
+            // Move camera to center on the clicked tile
+            this.cameraTarget.set(tileData.col + 0.5, 0, tileData.row + 0.5);
+            this.updateCameraPosition();
+
+            // Calculate screen position of the tile after camera move
+            // Use a slightly elevated Y position to avoid positioning at ground level
+            const screenPos = this.worldToScreen(tileData.col + 0.5, 0.3, tileData.row + 0.5);
+
+            // Create a modified event with updated screen coordinates
+            const modifiedEvent = {
+                ...event,
+                clientX: screenPos.x,
+                clientY: screenPos.y,
+                screenX: screenPos.x,
+                screenY: screenPos.y
+            };
+
+            // Call the original click callback with updated coordinates
+            this.onTileClick(tileData, modifiedEvent);
         }
     }
     
@@ -55073,8 +55188,9 @@ class MinuteMogul3DRenderer {
         if (event.cancelable) {
             event.preventDefault();
         }
-        
+
         this.touches = Array.from(event.touches);
+        this.wasDragging = false; // Reset drag flag for new touch interaction
         
         if (this.touches.length === 1) {
             this.isDragging = true;
@@ -55088,6 +55204,12 @@ class MinuteMogul3DRenderer {
             const dx = this.touches[0].clientX - this.touches[1].clientX;
             const dy = this.touches[0].clientY - this.touches[1].clientY;
             this.lastTouchDistance = Math.sqrt(dx * dx + dy * dy);
+            
+            // Store midpoint for rotation control
+            this.lastTouchMidpoint = {
+                x: (this.touches[0].clientX + this.touches[1].clientX) / 2,
+                y: (this.touches[0].clientY + this.touches[1].clientY) / 2
+            };
         }
     }
     
@@ -55111,7 +55233,12 @@ class MinuteMogul3DRenderer {
         if (this.touches.length === 1 && this.isDragging) {
             const deltaX = this.touches[0].clientX - this.lastMousePos.x;
             const deltaY = this.touches[0].clientY - this.lastMousePos.y;
-            
+
+            // Mark as actually dragging if there's significant movement
+            if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) {
+                this.wasDragging = true;
+            }
+
             // Calculate zoom-adjusted pan speed
             const frustumSize = this.cameraDistance * 0.75;
             const viewportHeight = this.container.clientHeight;
@@ -55142,9 +55269,45 @@ class MinuteMogul3DRenderer {
             const dy = this.touches[0].clientY - this.touches[1].clientY;
             const distance = Math.sqrt(dx * dx + dy * dy);
             
+            // Calculate current midpoint between the two fingers
+            const midpoint = {
+                x: (this.touches[0].clientX + this.touches[1].clientX) / 2,
+                y: (this.touches[0].clientY + this.touches[1].clientY) / 2
+            };
+            
+            // Handle pinch-to-zoom
             const delta = distance - this.lastTouchDistance;
             this.cameraDistance -= delta * 0.05;
             this.cameraDistance = Math.max(10, Math.min(35, this.cameraDistance));
+
+            // Handle rotation based on midpoint movement
+            if (this.lastTouchMidpoint) {
+                const midpointDeltaX = midpoint.x - this.lastTouchMidpoint.x;
+                const midpointDeltaY = midpoint.y - this.lastTouchMidpoint.y;
+                
+                // Mouse sensitivity for rotation (same as desktop right-click drag)
+                const mouseSensitivity = 0.005;
+                
+                // Get canvas center and check if midpoint is above or below it
+                const canvasRect = this.renderer.domElement.getBoundingClientRect();
+                const canvasCenterY = canvasRect.top + canvasRect.height / 2;
+                const isAboveCenter = midpoint.y < canvasCenterY;
+                
+                // Horizontal movement = rotate around Y axis (reverse direction if below center)
+                if (isAboveCenter) {
+                    this.cameraRotation -= midpointDeltaX * mouseSensitivity;
+                } else {
+                    this.cameraRotation += midpointDeltaX * mouseSensitivity; // Reverse direction
+                }
+                
+                // Vertical movement = change elevation
+                this.cameraElevation += midpointDeltaY * mouseSensitivity;
+                
+                // Clamp elevation
+                const minElevation = Math.PI / 6;  // 30 degrees
+                const maxElevation = Math.PI / 2;  // 90 degrees
+                this.cameraElevation = Math.max(minElevation, Math.min(maxElevation, this.cameraElevation));
+            }
 
             this.updateCameraPosition();
 
@@ -55161,6 +55324,7 @@ class MinuteMogul3DRenderer {
             this.updateAllGridLabelScales();
 
             this.lastTouchDistance = distance;
+            this.lastTouchMidpoint = midpoint;
         }
     }
     
@@ -55177,28 +55341,45 @@ class MinuteMogul3DRenderer {
         const wasDragging = this.isDragging;
         const changedTouch = event.changedTouches[0];
         
-        // Check if this was a tap (minimal movement)
-        if (wasDragging && this.touches.length === 1 && changedTouch) {
-            const deltaX = Math.abs(changedTouch.clientX - this.lastMousePos.x);
-            const deltaY = Math.abs(changedTouch.clientY - this.lastMousePos.y);
-            const wasTap = deltaX < 10 && deltaY < 10;
-            
-            if (wasTap) {
+        // Check if this was a tap (not a drag)
+        if (wasDragging && this.touches.length === 1 && changedTouch && !this.wasDragging) {
                 const rect = this.renderer.domElement.getBoundingClientRect();
                 this.mouse.x = ((changedTouch.clientX - rect.left) / rect.width) * 2 - 1;
                 this.mouse.y = -((changedTouch.clientY - rect.top) / rect.height) * 2 + 1;
-                
+
                 const intersectedTile = this.raycastTiles();
                 if (intersectedTile && this.onTileClick) {
-                    this.onTileClick(intersectedTile.userData.tileData, event);
+                    const tileData = intersectedTile.userData.tileData;
+
+                    // Move camera to center on the tapped tile
+                    this.cameraTarget.set(tileData.col + 0.5, 0, tileData.row + 0.5);
+                    this.updateCameraPosition();
+
+                    // Calculate screen position of the tile after camera move
+                    const screenPos = this.worldToScreen(tileData.col + 0.5, 0.3, tileData.row + 0.5);
+
+                    // Create a modified event with updated screen coordinates
+                    const modifiedEvent = {
+                        ...event,
+                        clientX: screenPos.x,
+                        clientY: screenPos.y,
+                        screenX: screenPos.x,
+                        screenY: screenPos.y,
+                        touches: event.touches,
+                        changedTouches: event.changedTouches
+                    };
+
+                    // Call the original click callback with updated coordinates
+                    this.onTileClick(tileData, modifiedEvent);
                 }
-            }
         }
         
         this.touches = Array.from(event.touches);
         if (this.touches.length === 0) {
             this.isDragging = false;
             this.isPinching = false;
+            this.wasDragging = false; // Reset drag flag when touch ends
+            this.lastTouchMidpoint = null; // Reset midpoint tracking
         }
     }
     
@@ -55208,6 +55389,8 @@ class MinuteMogul3DRenderer {
     onTouchCancel(event) {
         this.isDragging = false;
         this.isPinching = false;
+        this.wasDragging = false; // Reset drag flag when touch is cancelled
+        this.lastTouchMidpoint = null; // Reset midpoint tracking
         this.touches = [];
     }
     
@@ -55258,6 +55441,64 @@ class MinuteMogul3DRenderer {
     }
     
     /**
+     * Set sticky tile ID for highlighting
+     */
+    setStickyTileId(stickyTileId) {
+        // If the sticky tile ID is changing
+        if (this.stickyTileId !== stickyTileId) {
+            // Remove highlight from previous sticky tile
+            if (this.stickyTile) {
+                this.setTileHighlight(this.stickyTile, false);
+            }
+
+            this.stickyTileId = stickyTileId;
+            this.stickyTile = null;
+
+            // Apply highlight to new sticky tile if it exists
+            if (stickyTileId) {
+                this.tileMap.forEach((mesh, tileId) => {
+                    if (tileId === stickyTileId) {
+                        this.stickyTile = mesh;
+                        this.setTileHighlight(mesh, true);
+                    }
+                });
+            }
+        }
+    }
+
+    /**
+     * Ensure sticky tile highlighting is maintained
+     */
+    maintainStickyHighlighting() {
+        if (this.stickyTileId && this.stickyTile) {
+            // Check if the sticky tile still needs highlighting
+            let needsHighlight = false;
+            this.stickyTile.traverse((child) => {
+                if (child.isMesh && child.material) {
+                    const currentEmissive = child.material.emissive.getHexString();
+                    const highlightColor = new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x10b981).getHexString();
+                    if (currentEmissive !== highlightColor) {
+                        needsHighlight = true;
+                    }
+                }
+            });
+
+            // Re-apply highlighting if needed
+            if (needsHighlight) {
+                this.setTileHighlight(this.stickyTile, true);
+            }
+        } else if (this.stickyTileId) {
+            // If we have a sticky tile ID but no tile reference, try to find it
+            this.tileMap.forEach((mesh, tileId) => {
+                if (tileId === this.stickyTileId && mesh !== this.stickyTile) {
+                    this.stickyTile = mesh;
+                    this.setTileHighlight(mesh, true);
+                }
+            });
+        }
+    }
+
+    /**
      * Set highlight on a tile
      */
     setTileHighlight(tile, highlighted) {
@@ -55272,18 +55513,22 @@ class MinuteMogul3DRenderer {
                         child.userData.isHighlighted = true;
                     }
 
-                    // Apply highlight
-                    child.material.emissive = new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x3b82f6);
-                    child.material.emissiveIntensity = 0.3;
+                    // Apply highlight - use different colors for hover vs sticky
+                    const isSticky = this.stickyTile && tile === this.stickyTile;
+                    child.material.emissive = new three__WEBPACK_IMPORTED_MODULE_0__.Color(isSticky ? 0x10b981 : 0x3b82f6); // Green for sticky, blue for hover
+                    child.material.emissiveIntensity = isSticky ? 0.5 : 0.3; // Stronger for sticky
                 } else {
                     // Only restore if this mesh was actually highlighted in the current session
                     if (child.userData.isHighlighted && child.userData.originalEmissive !== undefined) {
-                        // Check if the current emissive is the highlight color (blue)
+                        // Check if the current emissive is a highlight color
                         const currentEmissive = child.material.emissive.getHexString();
-                        const highlightColor = new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x3b82f6).getHexString();
+                        const highlightColors = [
+                            new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x3b82f6).getHexString(), // Blue (hover)
+                            new three__WEBPACK_IMPORTED_MODULE_0__.Color(0x10b981).getHexString()  // Green (sticky)
+                        ];
 
-                        if (currentEmissive === highlightColor) {
-                            // Only restore if the current emissive is our highlight color
+                        if (highlightColors.includes(currentEmissive)) {
+                            // Only restore if the current emissive is one of our highlight colors
                             child.material.emissive.copy(child.userData.originalEmissive);
                             child.material.emissiveIntensity = child.userData.originalEmissiveIntensity;
 
@@ -55325,13 +55570,16 @@ class MinuteMogul3DRenderer {
      */
     animate() {
         requestAnimationFrame(this.animate.bind(this));
-        
+
         // Process keyboard input for camera controls
         this.processKeyboardInput();
-        
+
+        // Maintain sticky tile highlighting
+        this.maintainStickyHighlighting();
+
         // Update hotspot particle effects
         this.animateHotspotEffects();
-        
+
         this.renderer.render(this.scene, this.camera);
     }
     
@@ -56796,11 +57044,11 @@ function calculateTooltipPosition(tooltip, mouseX, mouseY) {
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
     
-    // Default offset from cursor
-    let offsetX = 12;
-    let offsetY = 12;
+    // Larger offset to avoid obscuring the clicked tile
+    let offsetX = 30;
+    let offsetY = 30;
     
-    // Calculate initial position
+    // Calculate initial position (prefer bottom-right to avoid obscuring tile)
     let x = mouseX + offsetX;
     let y = mouseY + offsetY;
     
@@ -56814,14 +57062,24 @@ function calculateTooltipPosition(tooltip, mouseX, mouseY) {
         y = mouseY - tooltipHeight - offsetY; // Position above cursor
     }
     
-    // Check left boundary
+    // Check left boundary (ensure tooltip stays on screen)
     if (x < 10) {
-        x = 10;
+        // If it doesn't fit on the left, try placing it to the right with reduced offset
+        x = mouseX + 10;
+        // If still doesn't fit, center it
+        if (x + tooltipWidth > viewportWidth - 10) {
+            x = Math.max(10, (viewportWidth - tooltipWidth) / 2);
+        }
     }
     
     // Check top boundary
     if (y < 10) {
-        y = 10;
+        // If it doesn't fit above, try placing it below with reduced offset
+        y = mouseY + 10;
+        // If still doesn't fit, center it vertically
+        if (y + tooltipHeight > viewportHeight - 10) {
+            y = Math.max(10, (viewportHeight - tooltipHeight) / 2);
+        }
     }
     
     return { x, y };
@@ -57077,10 +57335,12 @@ function render(state) {
 				// Handle sticky tooltip logic
 				if (stickyTileId === tile.id) {
 					stickyTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(null);
 					hideTooltipIfNotSticky();
 				} else {
 					stickyTileId = tile.id;
 					hoverTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(stickyTileId);
 					showTileTooltip(currentState, tile, event.clientX || 0, event.clientY || 0, true, true);
 				}
 			};
@@ -57099,45 +57359,93 @@ function render(state) {
 			};
 			
 			// Add global click handler to hide tooltips when clicking outside
-			if (!tooltipHandlersSetup) {
-				tooltipHandlersSetup = true;
-				document.addEventListener('click', (ev) => {
-					const tooltip = document.getElementById('tile-tooltip');
-					if (!tooltip) return;
+			document.addEventListener('click', (ev) => {
+				const tooltip = document.getElementById('tile-tooltip');
+				if (!tooltip) return;
 
-					const insideTooltip = tooltip.contains(ev.target);
-					const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
+				const insideTooltip = tooltip.contains(ev.target);
+				const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
 
-					// Hide tooltip if clicking outside both tooltip and canvas
-					if (!insideTooltip && !insideCanvas) {
+				// Hide tooltip if clicking outside both tooltip and canvas
+				if (!insideTooltip && !insideCanvas) {
+					stickyTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(null);
+					hoverTileId = null;
+					hideTooltipIfNotSticky();
+				}
+				// Also hide tooltip if clicking inside canvas but outside grid (not on any tile)
+				else if (!insideTooltip && insideCanvas) {
+					// Use raycasting to check if click is over a tile
+					const rect = renderer3D.renderer.domElement.getBoundingClientRect();
+					const mouseX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+					const mouseY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+					// Temporarily set mouse position for raycasting
+					const oldMouse = renderer3D.mouse.clone();
+					renderer3D.mouse.set(mouseX, mouseY);
+
+					const intersectedTile = renderer3D.raycastTiles();
+
+					// Restore original mouse position
+					renderer3D.mouse.copy(oldMouse);
+
+					// If not over any tile, dismiss tooltip
+					if (!intersectedTile) {
 						stickyTileId = null;
+						if (renderer3D) renderer3D.setStickyTileId(null);
 						hoverTileId = null;
 						hideTooltipIfNotSticky();
 					}
-					// Also hide tooltip if clicking inside canvas but outside grid (not on any tile)
-					else if (!insideTooltip && insideCanvas) {
-						// Use raycasting to check if click is over a tile
-						const rect = renderer3D.renderer.domElement.getBoundingClientRect();
-						const mouseX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-						const mouseY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+				}
+			});
 
-						// Temporarily set mouse position for raycasting
-						const oldMouse = renderer3D.mouse;
-						renderer3D.mouse.set(mouseX, mouseY);
+			// Add global touch handler to hide tooltips when touching outside on mobile
+			document.addEventListener('touchend', (ev) => {
+				// Only handle single touches
+				if (ev.touches.length !== 0 || ev.changedTouches.length !== 1) return;
 
-						const intersectedTile = renderer3D.raycastTiles();
+				const tooltip = document.getElementById('tile-tooltip');
+				if (!tooltip) return;
 
-						// Restore original mouse position
-						renderer3D.mouse.copy(oldMouse);
+				const touch = ev.changedTouches[0];
+				const insideTooltip = tooltip.contains(ev.target);
+				const insideCanvas = renderer3D.renderer.domElement.contains(ev.target);
 
-						// If not over any tile, dismiss tooltip
-						if (!intersectedTile) {
-							stickyTileId = null;
-							hoverTileId = null;
-							hideTooltipIfNotSticky();
-						}
+				// Hide tooltip if touching outside both tooltip and canvas
+				if (!insideTooltip && !insideCanvas) {
+					stickyTileId = null;
+					if (renderer3D) renderer3D.setStickyTileId(null);
+					hoverTileId = null;
+					hideTooltipIfNotSticky();
+				}
+				// Also hide tooltip if touching inside canvas but outside grid (not on any tile)
+				else if (!insideTooltip && insideCanvas) {
+					// Use raycasting to check if touch is over a tile
+					const rect = renderer3D.renderer.domElement.getBoundingClientRect();
+					const mouseX = ((touch.clientX - rect.left) / rect.width) * 2 - 1;
+					const mouseY = -((touch.clientY - rect.top) / rect.height) * 2 + 1;
+
+					// Temporarily set mouse position for raycasting
+					const oldMouse = renderer3D.mouse.clone();
+					renderer3D.mouse.set(mouseX, mouseY);
+
+					const intersectedTile = renderer3D.raycastTiles();
+
+					// Restore original mouse position
+					renderer3D.mouse.copy(oldMouse);
+
+					// If not over any tile, dismiss tooltip
+					if (!intersectedTile) {
+						stickyTileId = null;
+						if (renderer3D) renderer3D.setStickyTileId(null);
+						hoverTileId = null;
+						hideTooltipIfNotSticky();
 					}
-				});
+				}
+			}, { passive: true });
+
+			if (!tooltipHandlersSetup) {
+				tooltipHandlersSetup = true;
 			}
 		}
 	}
@@ -57360,6 +57668,8 @@ function createWaitingRoomHTML() {
             padding: 30px;
             max-width: 600px;
             width: 90%;
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
             text-align: center;
             border: 1px solid var(--border-color);
         }
@@ -57408,6 +57718,22 @@ function createWaitingRoomHTML() {
             margin-bottom: 30px;
             max-height: 200px;
             overflow-y: auto;
+        }
+
+        /* Improved scrolling for mobile */
+        @media (max-width: 768px) {
+            .waiting-room-container {
+                max-height: calc(100vh - 20px);
+                padding: 20px;
+            }
+
+            .chat-messages {
+                height: 150px;
+            }
+
+            #players-container {
+                max-height: 150px;
+            }
         }
         
         .player-item {
@@ -57481,6 +57807,25 @@ function createWaitingRoomHTML() {
         
         .btn-secondary:hover {
             background: #666;
+        }
+
+        /* Custom scrollbar for waiting room */
+        .waiting-room-container::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .waiting-room-container::-webkit-scrollbar-track {
+            background: var(--surface-bg);
+            border-radius: 4px;
+        }
+
+        .waiting-room-container::-webkit-scrollbar-thumb {
+            background: var(--text-muted);
+            border-radius: 4px;
+        }
+
+        .waiting-room-container::-webkit-scrollbar-thumb:hover {
+            background: var(--text-secondary);
         }
         
         /* Chat Styles */
@@ -58549,7 +58894,71 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMarketplaceControls();
     setupListPropertyControls();
     setupCityHallControls();
+
+    // Add touch support for mobile devices
+    setupTouchSupport();
 });
+
+// Touch support for mobile devices
+function setupTouchSupport() {
+    let touchStartTarget = null;
+    let touchStartTime = 0;
+    const maxTouchTime = 500; // Maximum time for a tap (ms)
+    const maxTouchDistance = 10; // Maximum movement for a tap (px)
+
+    document.addEventListener('touchstart', (event) => {
+        // Only handle single touches
+        if (event.touches.length === 1) {
+            touchStartTarget = event.target;
+            touchStartTime = Date.now();
+
+            // Store initial touch position
+            touchStartTarget._touchStartX = event.touches[0].clientX;
+            touchStartTarget._touchStartY = event.touches[0].clientY;
+        }
+    }, { passive: true });
+
+    document.addEventListener('touchend', (event) => {
+        // Only handle single touches that started on interactive elements
+        if (event.touches.length === 0 && touchStartTarget && event.changedTouches.length === 1) {
+            const touchEnd = event.changedTouches[0];
+            const touchDuration = Date.now() - touchStartTime;
+            const touchDistance = Math.sqrt(
+                Math.pow(touchEnd.clientX - touchStartTarget._touchStartX, 2) +
+                Math.pow(touchEnd.clientY - touchStartTarget._touchStartY, 2)
+            );
+
+            // Check if this was a tap (not a drag or scroll)
+            if (touchDuration < maxTouchTime && touchDistance < maxTouchDistance) {
+                // Don't interfere with canvas interactions (which handle their own touch events)
+                if (touchStartTarget.tagName !== 'CANVAS' &&
+                    !touchStartTarget.closest('#game-container-3d') &&
+                    !touchStartTarget.closest('.game-board-container-3d')) {
+
+                    // Simulate click event on the target element
+                    const clickEvent = new MouseEvent('click', {
+                        bubbles: true,
+                        cancelable: true,
+                        clientX: touchEnd.clientX,
+                        clientY: touchEnd.clientY
+                    });
+
+                    touchStartTarget.dispatchEvent(clickEvent);
+                }
+            }
+
+            // Clean up
+            touchStartTarget = null;
+            touchStartTime = 0;
+        }
+    }, { passive: true });
+
+    // Clean up touch data on touchcancel
+    document.addEventListener('touchcancel', () => {
+        touchStartTarget = null;
+        touchStartTime = 0;
+    }, { passive: true });
+}
 
 // ===== CITY HALL FUNCTIONALITY =====
 
@@ -59272,6 +59681,7 @@ function disableGameInteractions() {
     
     // Clear any sticky tile selection
     stickyTileId = null;
+    if (renderer3D) renderer3D.setStickyTileId(null);
     hoverTileId = null;
 }
 

@@ -1,9 +1,5 @@
 // Singleton game state and initialization helpers
 
-const GRID_SIZE = 10;
-const NUM_HOMES = 20;
-const NUM_STORES = 5;
-
 const DEFAULT_VALUES = {
 	empty: { value: 50, rent: 0 },
 	home: { value: 100, rent: 10 },
@@ -13,11 +9,20 @@ const DEFAULT_VALUES = {
 };
 
 // Citizens and economy constants
-const CITIZEN_COUNT = 30;
 const ALLOWANCE_MIN = 20;
 const ALLOWANCE_MAX = 50;
 const ALLOWANCE_MAX_BUFFED = 75;
 const WORKPLACE_RADIUS = 2; // Manhattan radius
+
+// Calculate resource counts based on grid size
+function calculateResourceCounts(gridSize) {
+	const totalTiles = gridSize * gridSize;
+	return {
+		numHomes: Math.floor(totalTiles / 5), // 1 home per 5 tiles
+		numStores: Math.floor(totalTiles / 20), // 1 store per 20 tiles
+		citizenCount: Math.floor(totalTiles / 5) * 1.5 // 1.5x citizens compared to homes
+	};
+}
 
 // City Hall constants
 const CITY_HALL_TIERS = [
@@ -53,9 +58,11 @@ const CITY_HALL_FOUNDATION_COST = 1000;
 };*/
 
 // Factory function to create a new game state object
-function createGameState() {
+function createGameState(gridSize = 10) {
+	const resources = calculateResourceCounts(gridSize);
 	return {
 		day: 1,
+		gridSize: gridSize, // Store grid size in state
 		players: {},
 		grid: [],
 		citizens: [],
@@ -70,7 +77,7 @@ function createGameState() {
 			housingCrisis: false,
 			retailDrought: false,
 			homelessCount: 0,
-			totalCitizens: CITIZEN_COUNT,
+			totalCitizens: resources.citizenCount,
 			totalHomes: 0,
 			totalStores: 0,
 			occupiedHomes: 0,
@@ -158,11 +165,11 @@ function completeTutorialStep(gameState) {
 	gameState.tutorial.canAdvance = true;
 }
 
-function createEmptyGrid() {
+function createEmptyGrid(gridSize) {
 	const grid = [];
-	for (let r = 0; r < GRID_SIZE; r += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
 		const row = [];
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			row.push({
 				id: `${r}-${c}`,
 				ownerId: null,
@@ -198,11 +205,11 @@ function createEmptyGrid() {
 	return grid;
 }
 
-function createEmptyHeatmap() {
+function createEmptyHeatmap(gridSize) {
 	const heatmap = [];
-	for (let r = 0; r < GRID_SIZE; r += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
 		const row = [];
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			row.push({
 				r,
 				c,
@@ -223,11 +230,11 @@ function getRandomIntInclusive(min, max) {
 	return Math.floor(Math.random() * (high - low + 1)) + low;
 }
 
-function placeTilesRandomly(grid, count, type) {
+function placeTilesRandomly(grid, gridSize, count, type) {
 	let placed = 0;
 	while (placed < count) {
-		const r = getRandomIntInclusive(0, GRID_SIZE - 1);
-		const c = getRandomIntInclusive(0, GRID_SIZE - 1);
+		const r = getRandomIntInclusive(0, gridSize - 1);
+		const c = getRandomIntInclusive(0, gridSize - 1);
 		const tile = grid[r][c];
 		if (tile.type === 'empty') {
 			tile.type = type;
@@ -250,18 +257,22 @@ function placeTilesRandomly(grid, count, type) {
 function initializeGameState(gameStateObj = null) {
 	const state = gameStateObj || gameState;
 	
+	// Get grid size from state or default to 10
+	const gridSize = state.gridSize || 10;
+	const resources = calculateResourceCounts(gridSize);
+	
 	state.day = 1;
 	// Preserve existing players instead of clearing them
 	// state.players = {}; // This was clearing existing players!
-	state.grid = createEmptyGrid();
-	state.heatmap = createEmptyHeatmap();
+	state.grid = createEmptyGrid(gridSize);
+	state.heatmap = createEmptyHeatmap(gridSize);
 
-	placeTilesRandomly(state.grid, NUM_HOMES, 'home');
-	placeTilesRandomly(state.grid, NUM_STORES, 'store');
+	placeTilesRandomly(state.grid, gridSize, resources.numHomes, 'home');
+	placeTilesRandomly(state.grid, gridSize, resources.numStores, 'store');
 
 	// initialize citizens
 	state.citizens = [];
-	for (let i = 0; i < CITIZEN_COUNT; i += 1) {
+	for (let i = 0; i < resources.citizenCount; i += 1) {
 		state.citizens.push({
 			id: `cit-${i + 1}`,
 			dailyAllowance: ALLOWANCE_MIN,
@@ -271,10 +282,13 @@ function initializeGameState(gameStateObj = null) {
 		});
 	}
 
+	// Update market conditions with correct citizen count
+	state.marketConditions.totalCitizens = resources.citizenCount;
+
 	// Pre-place citizens into available homes (fill cheapest first)
 	const availableHomes = [];
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			const t = state.grid[r][c];
 			if (t.type === 'home' && !t.occupiedBy) {
 				availableHomes.push({ r, c, t });
@@ -367,7 +381,8 @@ function getTileById(tileId, gameStateObj = null) {
 	const r = Number(parts[0]);
 	const c = Number(parts[1]);
 	if (!Number.isInteger(r) || !Number.isInteger(c)) return null;
-	if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) return null;
+	const gridSize = state.gridSize || 10;
+	if (r < 0 || r >= gridSize || c < 0 || c >= gridSize) return null;
 	return state.grid[r][c];
 }
 
@@ -388,10 +403,12 @@ function removePlayerFromGameState(playerId, gameStateObj = null) {
 	delete state.players[playerId];
 }
 
-function resetDailyStoreMetrics() {
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
-			const tile = gameState.grid[r][c];
+function resetDailyStoreMetrics(gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const gridSize = state.gridSize || 10;
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
+			const tile = state.grid[r][c];
 			if (tile.type === 'store') {
 				tile.dailyCustomers = 0;
 				tile.dailyProfit = 0;
@@ -421,12 +438,13 @@ function calculatePropertySuccessScore(tile) {
 
 function calculateEmptyTileScarcityMultiplier(gameStateObj = null) {
 	const state = gameStateObj || gameState;
+	const gridSize = state.gridSize || 10;
 	// Count total empty tiles available for purchase (unowned empty tiles)
 	let availableEmptyTiles = 0;
-	const totalTiles = GRID_SIZE * GRID_SIZE;
+	const totalTiles = gridSize * gridSize;
 	
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			const tile = state.grid[r][c];
 			if (tile.type === 'empty' && (!tile.ownerId || tile.ownerId === 'natural')) {
 				availableEmptyTiles += 1;
@@ -451,6 +469,7 @@ function calculateEmptyTileScarcityMultiplier(gameStateObj = null) {
 
 function calculateTileValueMultiplier(tile, r, c, gameStateObj = null) {
 	const state = gameStateObj || gameState;
+	const gridSize = state.gridSize || 10;
 	let multiplier = 1.0;
 	
 	// Factor 1: Upgrade level bonus (higher levels are more valuable)
@@ -507,7 +526,7 @@ function calculateTileValueMultiplier(tile, r, c, gameStateObj = null) {
 			if (dr === 0 && dc === 0) continue; // Skip self
 			const nr = r + dr;
 			const nc = c + dc;
-			if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+			if (nr >= 0 && nr < gridSize && nc >= 0 && nc < gridSize) {
 				const neighborTile = state.grid[nr][nc];
 				if (neighborTile.type !== 'empty') {
 					const distance = Math.abs(dr) + Math.abs(dc);
@@ -588,9 +607,10 @@ function calculateTileValueMultiplier(tile, r, c, gameStateObj = null) {
 
 function updateHeatmap(gameStateObj = null) {
 	const state = gameStateObj || gameState;
+	const gridSize = state.gridSize || 10;
 	// Calculate new values for each tile
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			const tile = state.grid[r][c];
 			const heatTile = state.heatmap[r][c];
 			
@@ -640,6 +660,7 @@ function updateHeatmap(gameStateObj = null) {
 
 function updateMarketConditions(gameStateObj = null) {
 	const state = gameStateObj || gameState;
+	const gridSize = state.gridSize || 10;
 	let homelessCount = 0;
 	let totalHomes = 0;
 	let occupiedHomes = 0;
@@ -653,8 +674,8 @@ function updateMarketConditions(gameStateObj = null) {
 	}
 	
 	// Count homes and stores
-	for (let r = 0; r < GRID_SIZE; r += 1) {
-		for (let c = 0; c < GRID_SIZE; c += 1) {
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
 			const tile = state.grid[r][c];
 			if (tile.type === 'home') {
 				totalHomes += 1;
@@ -692,11 +713,10 @@ module.exports = {
 	removePlayerFromGameState,
 	getTileById,
 	DEFAULT_VALUES,
-	CITIZEN_COUNT,
+	calculateResourceCounts,
 	ALLOWANCE_MIN,
 	ALLOWANCE_MAX,
 	ALLOWANCE_MAX_BUFFED,
-	GRID_SIZE,
 	resetDailyStoreMetrics,
 	WORKPLACE_RADIUS,
 	updateHeatmap,
