@@ -4,4 +4,6 @@ npm-debug.log
 .env
 .DS_Store
 audio
-dist/
+dist
+game.zip
+minute-mogul/public/dist
