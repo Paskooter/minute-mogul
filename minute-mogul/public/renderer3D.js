@@ -30,6 +30,8 @@ class MinuteMogul3DRenderer {
         this.cameraTarget = new THREE.Vector3(this.gridSize / 2, 0, this.gridSize / 2);
         this.cameraRotation = Math.PI / 4; // 45 degrees
         this.cameraElevation = Math.PI / 3.5; // ~40 degrees
+        this.minZoom = 3;
+        this.maxZoom = 20;
         
         // Camera movement speed
         this.cameraPanSpeed = 0.15; // Units per frame for WASD
@@ -47,7 +49,8 @@ class MinuteMogul3DRenderer {
         this.lastMousePos = { x: 0, y: 0 };
         this.mouseDownPos = { x: 0, y: 0 }; // Store initial mouse down position
         this.lastTouchDistance = 0;
-        this.lastTouchMidpoint = null; // Store midpoint for two-finger rotation
+        this.lastTouchMidpoint = null; // Store midpoint for two-finger gestures
+        this.lastTouchAngle = null; // Store angle between fingers for rotation (Google Maps style)
         this.touches = [];
         
         // Hotspot effect system
@@ -400,24 +403,71 @@ class MinuteMogul3DRenderer {
         const { id, row, col, type, level, ownerId } = tileData;
         const key = id;
         
-        // Remove old mesh if it exists
+        // Remove old mesh if it exists - must be done completely before creating new one
         if (this.tileMap.has(key)) {
             const oldMesh = this.tileMap.get(key);
+            
+            console.log(`Removing old tile ${key} (${type} level ${level}) from scene`);
+            
+            // Remove from scene immediately
             this.scene.remove(oldMesh);
             
-            // Properly dispose of all geometries and materials in the group
-            oldMesh.traverse((child) => {
-                if (child.geometry) {
-                    child.geometry.dispose();
+            // Remove from tileMap immediately to prevent any race conditions
+            this.tileMap.delete(key);
+            
+            // Clear any highlight state on the old mesh
+            if (this.hoveredTile === oldMesh) {
+                this.hoveredTile = null;
+            }
+            if (this.stickyTile === oldMesh) {
+                this.stickyTile = null;
+            }
+            
+            // Recursively dispose of all geometries, materials, and textures
+            const disposeNode = (node) => {
+                if (node.geometry) {
+                    node.geometry.dispose();
                 }
-                if (child.material) {
-                    if (Array.isArray(child.material)) {
-                        child.material.forEach(mat => mat.dispose());
+                if (node.material) {
+                    if (Array.isArray(node.material)) {
+                        node.material.forEach(mat => {
+                            // Dispose of textures
+                            if (mat.map) mat.map.dispose();
+                            if (mat.normalMap) mat.normalMap.dispose();
+                            if (mat.emissiveMap) mat.emissiveMap.dispose();
+                            if (mat.aoMap) mat.aoMap.dispose();
+                            if (mat.roughnessMap) mat.roughnessMap.dispose();
+                            if (mat.metalnessMap) mat.metalnessMap.dispose();
+                            mat.dispose();
+                        });
                     } else {
-                        child.material.dispose();
+                        // Dispose of textures
+                        if (node.material.map) node.material.map.dispose();
+                        if (node.material.normalMap) node.material.normalMap.dispose();
+                        if (node.material.emissiveMap) node.material.emissiveMap.dispose();
+                        if (node.material.aoMap) node.material.aoMap.dispose();
+                        if (node.material.roughnessMap) node.material.roughnessMap.dispose();
+                        if (node.material.metalnessMap) node.material.metalnessMap.dispose();
+                        node.material.dispose();
                     }
                 }
-            });
+            };
+            
+            // Traverse and dispose
+            oldMesh.traverse(disposeNode);
+            
+            // Recursively remove all children
+            const removeChildren = (node) => {
+                while (node.children.length > 0) {
+                    const child = node.children[0];
+                    removeChildren(child); // Recursively remove children of children
+                    node.remove(child);
+                }
+            };
+            removeChildren(oldMesh);
+            
+            // Clear userData to prevent any lingering references
+            oldMesh.userData = {};
         }
         
         // Create new mesh based on tile type
@@ -427,8 +477,11 @@ class MinuteMogul3DRenderer {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         
+        // Add to scene and map
         this.scene.add(mesh);
         this.tileMap.set(key, mesh);
+        
+        console.log(`Added new tile ${key} (${type} level ${level}) to scene`);
         
         return mesh;
     }
@@ -1189,26 +1242,27 @@ class MinuteMogul3DRenderer {
      * Get camera's forward vector projected on the ground plane (for panning)
      */
     getCameraForwardVector() {
-        // Calculate the direction from camera to target
-        const dx = this.cameraTarget.x - this.camera.position.x;
-        const dz = this.cameraTarget.z - this.camera.position.z;
-        
-        // Normalize the vector (ignore Y component for ground-plane movement)
-        const length = Math.sqrt(dx * dx + dz * dz);
-        if (length > 0) {
-            return { x: dx / length, z: dz / length };
-        }
-        return { x: 0, z: 0 };
+        // Use camera rotation angle directly to calculate forward vector
+        // This is stable at all elevation angles, including bird's-eye view
+        // Forward is the direction the camera is facing in the XZ plane
+        // Negated to match expected panning direction
+        return { 
+            x: -Math.cos(this.cameraRotation), 
+            z: -Math.sin(this.cameraRotation) 
+        };
     }
     
     /**
      * Get camera's right vector on the ground plane (for strafing)
      */
     getCameraRightVector() {
-        // Right vector is perpendicular to forward vector
-        // In 2D (x,z plane): right = (forward.z, -forward.x) rotated 90 degrees
-        const forward = this.getCameraForwardVector();
-        return { x: -forward.z, z: forward.x };
+        // Right vector is perpendicular to forward vector (90 degrees clockwise)
+        // In 2D (x,z plane): right is forward rotated 90 degrees
+        // Negated to match expected panning direction
+        return { 
+            x: -Math.cos(this.cameraRotation + Math.PI / 2), 
+            z: -Math.sin(this.cameraRotation + Math.PI / 2) 
+        };
     }
     
     /**
@@ -1296,9 +1350,9 @@ class MinuteMogul3DRenderer {
         // R/F for vertical rotation (elevation)
         // Elevation limits: 
         // - Minimum: Math.PI / 6 (30 degrees) - not too low to avoid obscuring grid
-        // - Maximum: Math.PI / 2 (90 degrees) - directly downward
+        // - Maximum: Math.PI / 2.2 (~82 degrees) - near bird's-eye but avoids gimbal lock at 90°
         const minElevation = Math.PI / 6;  // 30 degrees
-        const maxElevation = Math.PI / 2;  // 90 degrees (straight down)
+        const maxElevation = Math.PI / 2.2;  // ~82 degrees (avoids gimbal lock at 90°)
         
         if (this.keysPressed.has('r')) {
             // Increase elevation (look more downward)
@@ -1436,9 +1490,9 @@ class MinuteMogul3DRenderer {
             // Vertical movement = change elevation (unchanged)
             this.cameraElevation += deltaY * mouseSensitivity;
 
-            // Clamp elevation
+            // Clamp elevation (avoid gimbal lock at 90°)
             const minElevation = Math.PI / 6;  // 30 degrees
-            const maxElevation = Math.PI / 2;  // 90 degrees
+            const maxElevation = Math.PI / 2.2;  // ~82 degrees (avoids gimbal lock)
             this.cameraElevation = Math.max(minElevation, Math.min(maxElevation, this.cameraElevation));
 
             this.updateCameraPosition();
@@ -1468,7 +1522,7 @@ class MinuteMogul3DRenderer {
         const zoomSpeed = 0.5;
         // Reversed: scroll down (positive deltaY) = zoom in (decrease distance)
         this.cameraDistance += event.deltaY * 0.01 * zoomSpeed;
-        this.cameraDistance = Math.max(3, Math.min(20, this.cameraDistance));
+        this.cameraDistance = Math.max(this.minZoom, Math.min(this.maxZoom, this.cameraDistance));
 
         this.updateCameraPosition();
 
@@ -1564,7 +1618,10 @@ class MinuteMogul3DRenderer {
             const dy = this.touches[0].clientY - this.touches[1].clientY;
             this.lastTouchDistance = Math.sqrt(dx * dx + dy * dy);
             
-            // Store midpoint for rotation control
+            // Store angle between fingers for rotation (Google Maps style)
+            this.lastTouchAngle = Math.atan2(dy, dx);
+            
+            // Store midpoint for potential pan during two-finger gesture
             this.lastTouchMidpoint = {
                 x: (this.touches[0].clientX + this.touches[1].clientX) / 2,
                 y: (this.touches[0].clientY + this.touches[1].clientY) / 2
@@ -1628,6 +1685,9 @@ class MinuteMogul3DRenderer {
             const dy = this.touches[0].clientY - this.touches[1].clientY;
             const distance = Math.sqrt(dx * dx + dy * dy);
             
+            // Calculate current angle between the two fingers (Google Maps style)
+            const currentAngle = Math.atan2(dy, dx);
+            
             // Calculate current midpoint between the two fingers
             const midpoint = {
                 x: (this.touches[0].clientX + this.touches[1].clientX) / 2,
@@ -1637,35 +1697,54 @@ class MinuteMogul3DRenderer {
             // Handle pinch-to-zoom
             const delta = distance - this.lastTouchDistance;
             this.cameraDistance -= delta * 0.05;
-            this.cameraDistance = Math.max(10, Math.min(35, this.cameraDistance));
+            this.cameraDistance = Math.max(this.minZoom, Math.min(this.maxZoom, this.cameraDistance));
 
-            // Handle rotation based on midpoint movement
+            // Handle rotation based on angle change between fingers (Google Maps style)
+            if (this.lastTouchAngle !== undefined) {
+                let angleDelta = currentAngle - this.lastTouchAngle;
+                
+                // Handle angle wraparound (from π to -π)
+                if (angleDelta > Math.PI) angleDelta -= 2 * Math.PI;
+                if (angleDelta < -Math.PI) angleDelta += 2 * Math.PI;
+                
+                // Apply rotation - negate to match Google Maps direction
+                this.cameraRotation -= angleDelta;
+            }
+            
+            // Handle camera angle and pan based on midpoint movement
             if (this.lastTouchMidpoint) {
                 const midpointDeltaX = midpoint.x - this.lastTouchMidpoint.x;
                 const midpointDeltaY = midpoint.y - this.lastTouchMidpoint.y;
                 
-                // Mouse sensitivity for rotation (same as desktop right-click drag)
-                const mouseSensitivity = 0.005;
+                // Vertical movement adjusts camera elevation (tilt up/down) - Google Maps style
+                // Sensitivity for elevation control
+                const elevationSensitivity = 0.003;
+                this.cameraElevation += midpointDeltaY * elevationSensitivity;
                 
-                // Get canvas center and check if midpoint is above or below it
-                const canvasRect = this.renderer.domElement.getBoundingClientRect();
-                const canvasCenterY = canvasRect.top + canvasRect.height / 2;
-                const isAboveCenter = midpoint.y < canvasCenterY;
-                
-                // Horizontal movement = rotate around Y axis (reverse direction if below center)
-                if (isAboveCenter) {
-                    this.cameraRotation -= midpointDeltaX * mouseSensitivity;
-                } else {
-                    this.cameraRotation += midpointDeltaX * mouseSensitivity; // Reverse direction
-                }
-                
-                // Vertical movement = change elevation
-                this.cameraElevation += midpointDeltaY * mouseSensitivity;
-                
-                // Clamp elevation
+                // Clamp elevation to reasonable bounds
                 const minElevation = Math.PI / 6;  // 30 degrees
-                const maxElevation = Math.PI / 2;  // 90 degrees
+                const maxElevation = Math.PI / 2.2;  // ~82 degrees (not quite top-down)
                 this.cameraElevation = Math.max(minElevation, Math.min(maxElevation, this.cameraElevation));
+                
+                // Horizontal movement pans the camera left/right
+                if (Math.abs(midpointDeltaX) > 2) {
+                    // Calculate zoom-adjusted pan speed
+                    const frustumSize = this.cameraDistance * 0.75;
+                    const viewportHeight = this.container.clientHeight;
+                    const worldUnitsPerPixel = frustumSize / viewportHeight;
+                    
+                    // Pan the camera using camera-aware right vector (horizontal only)
+                    const right = this.getCameraRightVector();
+                    
+                    // Transform screen-space movement to world-space
+                    const moveRight = -midpointDeltaX * worldUnitsPerPixel;
+                    
+                    this.cameraTarget.x += right.x * moveRight;
+                    this.cameraTarget.z += right.z * moveRight;
+                    
+                    this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
+                    this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
+                }
             }
 
             this.updateCameraPosition();
@@ -1683,6 +1762,7 @@ class MinuteMogul3DRenderer {
             this.updateAllGridLabelScales();
 
             this.lastTouchDistance = distance;
+            this.lastTouchAngle = currentAngle;
             this.lastTouchMidpoint = midpoint;
         }
     }
