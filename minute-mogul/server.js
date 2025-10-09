@@ -132,7 +132,9 @@ function rateLimitMiddleware(handler) {
 // IP-based limiting functions
 function getSocketIP(socket) {
     // Get IP from socket handshake, handling proxies
-    const forwarded = socket.handshake.headers['x-real-ip'];
+    const forwarded = socket.handshake.headers['x-forwarded-for'];
+    //console.log('socket.handshake.headers', socket.handshake.headers);
+    //console.log('socket.handshake.headers.x-forwarded-for', forwarded);
     if (forwarded) {
         return forwarded.split(',')[0].trim();
     }

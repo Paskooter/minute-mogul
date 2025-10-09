@@ -343,6 +343,9 @@ let tooltipInputsActive = false;
 // 3D Renderer instance
 let renderer3D = null;
 
+// Model loading screen
+let modelLoadingOverlay = null;
+
 // Tutorial system
 let tutorialActive = false;
 let tutorialStep = 0;
@@ -354,6 +357,108 @@ let tutorialNextBtn = null;
 let tutorialCloseBtn = null;
 let highlightedElements = [];
 let disabledElements = [];
+
+// Model loading screen functions
+function showModelLoadingScreen() {
+	if (modelLoadingOverlay) return;
+	
+	modelLoadingOverlay = document.createElement('div');
+	modelLoadingOverlay.style.cssText = `
+		position: fixed;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+		background: rgba(0, 0, 0, 0.9);
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		z-index: 10000;
+		color: white;
+		font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+	`;
+	
+	const content = document.createElement('div');
+	content.style.cssText = `
+		text-align: center;
+		max-width: 400px;
+		padding: 20px;
+	`;
+	
+	const title = document.createElement('h2');
+	title.textContent = '🏙️ Loading Minute Mogul';
+	title.style.cssText = `
+		margin-bottom: 20px;
+		font-size: 28px;
+	`;
+	
+	const subtitle = document.createElement('p');
+	subtitle.textContent = 'Loading 3D models...';
+	subtitle.style.cssText = `
+		margin-bottom: 20px;
+		color: #94a3b8;
+		font-size: 16px;
+	`;
+	
+	const progressBarContainer = document.createElement('div');
+	progressBarContainer.style.cssText = `
+		width: 100%;
+		height: 8px;
+		background: #334155;
+		border-radius: 4px;
+		overflow: hidden;
+		margin-bottom: 10px;
+	`;
+	
+	const progressBar = document.createElement('div');
+	progressBar.id = 'model-loading-progress-bar';
+	progressBar.style.cssText = `
+		width: 0%;
+		height: 100%;
+		background: linear-gradient(90deg, #3b82f6, #10b981);
+		transition: width 0.3s ease;
+		border-radius: 4px;
+	`;
+	
+	const progressText = document.createElement('div');
+	progressText.id = 'model-loading-progress-text';
+	progressText.textContent = '0 / 15 models';
+	progressText.style.cssText = `
+		color: #94a3b8;
+		font-size: 14px;
+		margin-top: 10px;
+	`;
+	
+	progressBarContainer.appendChild(progressBar);
+	content.appendChild(title);
+	content.appendChild(subtitle);
+	content.appendChild(progressBarContainer);
+	content.appendChild(progressText);
+	modelLoadingOverlay.appendChild(content);
+	document.body.appendChild(modelLoadingOverlay);
+}
+
+function updateModelLoadingProgress(loaded, total) {
+	const progressBar = document.getElementById('model-loading-progress-bar');
+	const progressText = document.getElementById('model-loading-progress-text');
+	
+	if (progressBar) {
+		const percentage = (loaded / total) * 100;
+		progressBar.style.width = `${percentage}%`;
+	}
+	
+	if (progressText) {
+		progressText.textContent = `${loaded} / ${total} models`;
+	}
+}
+
+function hideModelLoadingScreen() {
+	if (modelLoadingOverlay && modelLoadingOverlay.parentNode) {
+		modelLoadingOverlay.parentNode.removeChild(modelLoadingOverlay);
+		modelLoadingOverlay = null;
+	}
+}
 
 // Initialize tutorial system
 function initializeTutorial() {
@@ -1518,7 +1623,7 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
     tooltip.style.display = 'block';
 }
 
-function render(state) {
+async function render(state) {
 	// Only render if game is started
 	if (currentView !== VIEWS.GAME || !gameStarted) {
 		return;
@@ -1542,7 +1647,18 @@ function render(state) {
 	if (!renderer3D) {
 		const container = document.getElementById('game-container-3d');
 		if (container) {
+			// Show loading screen
+			showModelLoadingScreen();
+			
 			renderer3D = new MinuteMogul3DRenderer(container);
+			
+			// Preload all models before rendering
+			await renderer3D.preloadModels((loaded, total) => {
+				updateModelLoadingProgress(loaded, total);
+			});
+			
+			// Hide loading screen
+			hideModelLoadingScreen();
 			
 			// Set up callbacks for tile interaction
 			renderer3D.onTileClick = (tileData, event) => {
@@ -1672,7 +1788,7 @@ function render(state) {
 
 	// Render the grid using 3D renderer
 	if (renderer3D) {
-		renderer3D.renderGrid(state, getOwnerColor);
+		await renderer3D.renderGrid(state, getOwnerColor);
 	}
 	
 	// Refresh sticky tooltip if one is showing (after state update)
