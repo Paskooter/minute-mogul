@@ -46,6 +46,7 @@ class MinuteMogul3DRenderer {
         this.isPinching = false;
         this.isMouseDown = false; // Track actual mouse button state
         this.wasDragging = false; // Track if user actually performed a drag operation
+        this.wasRotating = false; // Track if user actually performed a rotation operation
         this.lastMousePos = { x: 0, y: 0 };
         this.mouseDownPos = { x: 0, y: 0 }; // Store initial mouse down position
         this.lastTouchDistance = 0;
@@ -1214,8 +1215,9 @@ class MinuteMogul3DRenderer {
     setupEventListeners() {
         const canvas = this.renderer.domElement;
         
-        // Prevent context menu on right click
+        // Prevent context menu on right click - both on canvas and globally
         canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        window.addEventListener('contextmenu', this.onContextMenu.bind(this));
         
         // Mouse events - attach to window for dragging outside canvas
         canvas.addEventListener('mousedown', this.onMouseDown.bind(this));
@@ -1395,6 +1397,17 @@ class MinuteMogul3DRenderer {
     }
     
     /**
+     * Context menu handler - prevent menu if we were rotating
+     */
+    onContextMenu(event) {
+        // Prevent context menu if we were rotating (right-click dragging)
+        if (this.wasRotating) {
+            event.preventDefault();
+            return false;
+        }
+    }
+    
+    /**
      * Mouse down handler
      */
     onMouseDown(event) {
@@ -1402,6 +1415,7 @@ class MinuteMogul3DRenderer {
         this.mouseDownPos = { x: event.clientX, y: event.clientY };
         this.lastMousePos = { x: event.clientX, y: event.clientY };
         this.wasDragging = false; // Reset drag flag for new interaction
+        this.wasRotating = false; // Reset rotation flag for new interaction
 
         if (event.button === 0) { // Left click - pan
             this.isDragging = true;
@@ -1472,6 +1486,11 @@ class MinuteMogul3DRenderer {
             const deltaX = event.clientX - this.lastMousePos.x;
             const deltaY = event.clientY - this.lastMousePos.y;
 
+            // Mark as actually rotating if there's significant movement
+            if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) {
+                this.wasRotating = true;
+            }
+
             // Mouse sensitivity for rotation
             const mouseSensitivity = 0.005;
 
@@ -1511,6 +1530,11 @@ class MinuteMogul3DRenderer {
         this.isMouseDown = false;
         this.isDragging = false;
         this.isRotating = false;
+        
+        // Clear wasRotating flag after a short delay to allow context menu handler to run first
+        setTimeout(() => {
+            this.wasRotating = false;
+        }, 50);
     }
     
     /**
