@@ -11,31 +11,90 @@ class AudioManager {
         this.audioContext = null;
         this.masterVolume = 0.3;
         this.isEnabled = true;
-        this.loadSounds();
+        this.isLoading = false;
+        this.loadedCount = 0;
+        this.totalCount = 0;
+
+        // Initialize sounds asynchronously
+        this.initializeSounds();
+    }
+
+    async initializeSounds() {
+        try {
+            await this.loadSounds();
+        } catch (error) {
+            console.error('Failed to initialize audio system:', error);
+        }
     }
 
     async loadSounds() {
+        // List of all available sound files
         const soundFiles = [
             'click1.ogg', 'click2.ogg', 'click3.ogg', 'click4.ogg', 'click5.ogg',
             'rollover1.ogg', 'rollover2.ogg', 'rollover3.ogg', 'rollover4.ogg', 'rollover5.ogg', 'rollover6.ogg',
             'switch1.ogg', 'switch2.ogg', 'switch3.ogg', 'switch4.ogg', 'switch5.ogg',
+            'switch6.ogg', 'switch7.ogg', 'switch8.ogg', 'switch9.ogg', 'switch10.ogg',
+            'switch11.ogg', 'switch12.ogg', 'switch13.ogg', 'switch14.ogg', 'switch15.ogg',
+            'switch16.ogg', 'switch17.ogg', 'switch18.ogg', 'switch19.ogg', 'switch20.ogg',
+            'switch21.ogg', 'switch22.ogg', 'switch23.ogg', 'switch24.ogg', 'switch25.ogg',
+            'switch26.ogg', 'switch27.ogg', 'switch28.ogg', 'switch29.ogg', 'switch30.ogg',
+            'switch31.ogg', 'switch32.ogg', 'switch33.ogg', 'switch34.ogg', 'switch35.ogg',
+            'switch36.ogg', 'switch37.ogg', 'switch38.ogg',
             'mouseclick1.ogg', 'mouserelease1.ogg'
         ];
 
-        for (const sound of soundFiles) {
-            try {
-                const audio = new Audio(`/audio/${sound}`);
-                audio.volume = this.masterVolume;
-                audio.preload = 'auto';
-                this.sounds[sound] = audio;
-            } catch (error) {
-                console.warn(`Failed to load sound: ${sound}`, error);
-            }
+        this.isLoading = true;
+        this.loadedCount = 0;
+        this.totalCount = soundFiles.length;
+
+        console.log(`Loading ${this.totalCount} audio files...`);
+
+        // Load all sounds concurrently
+        const loadPromises = soundFiles.map(sound => this.loadSingleSound(sound));
+
+        try {
+            await Promise.all(loadPromises);
+            this.isLoading = false;
+            console.log(`All ${this.totalCount} audio files loaded successfully`);
+        } catch (error) {
+            this.isLoading = false;
+            console.error('Error loading audio files:', error);
         }
     }
 
+    async loadSingleSound(soundFileName) {
+        return new Promise((resolve, reject) => {
+            try {
+                const audio = new Audio(`/audio/${soundFileName}`);
+                audio.volume = this.masterVolume;
+                audio.preload = 'auto';
+
+                // Add event listeners for load states
+                audio.addEventListener('canplaythrough', () => {
+                    this.sounds[soundFileName] = audio;
+                    this.loadedCount++;
+                    console.log(`Loaded sound: ${soundFileName} (${this.loadedCount}/${this.totalCount})`);
+                    resolve(audio);
+                });
+
+                audio.addEventListener('error', (error) => {
+                    console.warn(`Failed to load sound: ${soundFileName}`, error);
+                    this.loadedCount++;
+                    reject(new Error(`Failed to load ${soundFileName}`));
+                });
+
+                // Start loading
+                audio.load();
+
+            } catch (error) {
+                console.warn(`Failed to create audio object for: ${soundFileName}`, error);
+                reject(error);
+            }
+        });
+    }
+
     play(soundName, volume = 1.0) {
-        if (!this.isEnabled) return;
+        if (!this.isEnabled || !this.isReady()) return;
 
         const sound = this.sounds[soundName];
         if (sound) {
@@ -45,18 +104,20 @@ class AudioManager {
             audioClone.play().catch(error => {
                 console.warn(`Failed to play sound: ${soundName}`, error);
             });
+        } else {
+            console.warn(`Sound not found or not loaded: ${soundName}`);
         }
     }
 
     playRandom(soundsArray, volume = 1.0) {
-        if (!this.isEnabled || soundsArray.length === 0) return;
+        if (!this.isEnabled || !this.isReady() || soundsArray.length === 0) return;
 
         const randomSound = soundsArray[Math.floor(Math.random() * soundsArray.length)];
         this.play(randomSound, volume);
     }
 
     playSound(sfxType, number, volume = 1.0) {
-        if (!this.isEnabled) return;
+        if (!this.isEnabled || !this.isReady()) return;
 
         const soundName = `${sfxType}${number}.ogg`;
         this.play(soundName, volume);
@@ -73,10 +134,141 @@ class AudioManager {
         this.isEnabled = !this.isEnabled;
         return this.isEnabled;
     }
+
+    isReady() {
+        return !this.isLoading && this.loadedCount === this.totalCount && this.totalCount > 0;
+    }
+
+    getLoadingProgress() {
+        if (this.totalCount === 0) return 1;
+        return this.loadedCount / this.totalCount;
+    }
 }
 
 // Initialize audio manager
 const audioManager = new AudioManager();
+
+// Google Analytics tracking utilities
+class GATracker {
+    constructor() {
+        this.playerId = null;
+        this.roomId = null;
+        this.gameMode = null;
+        this.sessionStart = Date.now();
+        this.gameStartTime = null;
+    }
+
+    // Track page views and sessions
+    trackPageView(pageName, additionalParams = {}) {
+        if (typeof gtag === 'function') {
+            gtag('event', 'page_view', {
+                page_title: pageName,
+                player_id: this.playerId,
+                room_id: this.roomId,
+                game_mode: this.gameMode,
+                session_duration: Math.floor((Date.now() - this.sessionStart) / 1000),
+                ...additionalParams
+            });
+        }
+    }
+
+    // Track user identification
+    setUserProperties(playerId, roomId = null, gameMode = null) {
+        this.playerId = playerId;
+        this.roomId = roomId;
+        this.gameMode = gameMode;
+
+        if (typeof gtag === 'function') {
+            gtag('config', 'GA_MEASUREMENT_ID', {
+                'custom_map': {
+                    'dimension1': 'player_id',
+                    'dimension2': 'room_id',
+                    'dimension3': 'game_mode'
+                },
+                'user_properties': {
+                    player_id: playerId,
+                    room_id: roomId,
+                    game_mode: gameMode
+                }
+            });
+        }
+    }
+
+    // Track game events
+    trackGameEvent(eventName, parameters = {}) {
+        if (typeof gtag === 'function') {
+            gtag('event', eventName, {
+                player_id: this.playerId,
+                room_id: this.roomId,
+                game_mode: this.gameMode,
+                game_duration: this.gameStartTime ? Math.floor((Date.now() - this.gameStartTime) / 1000) : null,
+                ...parameters
+            });
+        }
+    }
+
+    // Track building/construction actions
+    trackBuildingAction(action, buildingType, cost, tileId) {
+        this.trackGameEvent('building_action', {
+            event_category: 'building',
+            action: action,
+            building_type: buildingType,
+            cost: cost,
+            tile_id: tileId
+        });
+    }
+
+    // Track marketplace transactions
+    trackMarketplaceTransaction(action, propertyType, price, quantity = 1) {
+        this.trackGameEvent('marketplace_transaction', {
+            event_category: 'marketplace',
+            action: action,
+            property_type: propertyType,
+            price: price,
+            quantity: quantity
+        });
+    }
+
+    // Track chat activity
+    trackChatMessage(messageLength, isRoomChat = true) {
+        this.trackGameEvent('chat_message', {
+            event_category: 'social',
+            message_length: messageLength,
+            chat_type: isRoomChat ? 'room_chat' : 'waiting_room_chat'
+        });
+    }
+
+    // Track tutorial interactions
+    trackTutorialAction(action, step = null) {
+        this.trackGameEvent('tutorial_interaction', {
+            event_category: 'tutorial',
+            action: action,
+            tutorial_step: step
+        });
+    }
+
+    // Track game lifecycle events
+    trackGameLifecycle(event, details = {}) {
+        this.trackGameEvent('game_lifecycle', {
+            event_category: 'game',
+            lifecycle_event: event,
+            ...details
+        });
+    }
+
+    // Track economic events
+    trackEconomicEvent(event, amount, propertyType = null) {
+        this.trackGameEvent('economic_event', {
+            event_category: 'economy',
+            economic_event: event,
+            amount: amount,
+            property_type: propertyType
+        });
+    }
+}
+
+// Initialize GA tracker
+const gaTracker = new GATracker();
 
 // Helper function to add sound effects to buttons
 function addButtonSounds(button, clickSound = 'click', clickNumber = 1, rolloverSound = 'rollover', rolloverNumber = 1) {
@@ -286,7 +478,7 @@ Examples:
 window.DEBUG = DEBUG;
 
 // Initialize debug system when page loads
-DEBUG.init();
+//DEBUG.init();
 
 // Utility functions for tile ID conversion
 function internalToUserTileId(internalId) {
@@ -1052,6 +1244,7 @@ function appendTileControls(container, state, tile) {
 		btn.textContent = tile.ownerId === 'natural' ? 'Buy from City' : 'Buy';
 		btn.addEventListener('click', () => {
 			socket.emit('buyTile', { tileId: tile.id });
+			gaTracker.trackBuildingAction('buy', 'tile', tile.value, tile.id);
 		});
 		btn.addEventListener('click', () => audioManager.playSound('click', 1));
 		btn.addEventListener('mouseover', () => audioManager.playSound('rollover', 1, 0.2));
@@ -1068,6 +1261,7 @@ function appendTileControls(container, state, tile) {
         buildHome.classList.add('build-home-button');
 		buildHome.addEventListener('click', () => {
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'home' });
+			gaTracker.trackBuildingAction('build', 'home', HOME_BUILD_COST, tile.id);
 		});
 		addButtonSounds(buildHome, 'click', 2);
 
@@ -1078,6 +1272,7 @@ function appendTileControls(container, state, tile) {
 		buildStore.textContent = `Build Store - $${STORE_BUILD_COST}`;
 		buildStore.addEventListener('click', () => {
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'store' });
+			gaTracker.trackBuildingAction('build', 'store', STORE_BUILD_COST, tile.id);
 		});
 		addButtonSounds(buildStore, 'click', 3);
 
@@ -1088,6 +1283,7 @@ function appendTileControls(container, state, tile) {
 		buildWorkplace.textContent = 'Build Workplace - $200';
 		buildWorkplace.addEventListener('click', () => {
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'workplace' });
+			gaTracker.trackBuildingAction('build', 'workplace', 200, tile.id);
 		});
 		addButtonSounds(buildWorkplace, 'click', 4);
 
@@ -1099,6 +1295,7 @@ function appendTileControls(container, state, tile) {
 		buildApartment.textContent = '🏘️ Build Apartment - $2500';
 		buildApartment.addEventListener('click', () => {
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'apartment' });
+			gaTracker.trackBuildingAction('build', 'apartment', 2500, tile.id);
 		});
 		addButtonSounds(buildApartment, 'click', 5);
 
@@ -1118,6 +1315,7 @@ function appendTileControls(container, state, tile) {
 			dedicateBtn.textContent = '🏗️ Dedicate for City Hall';
 			dedicateBtn.addEventListener('click', () => {
 				showDedicationModal(tile.id);
+				gaTracker.trackBuildingAction('dedicate', 'city_hall', 1000, tile.id);
 			});
 			addButtonSounds(dedicateBtn, 'click', 1);
 			container.appendChild(dedicateBtn);
@@ -1428,6 +1626,7 @@ function hideTooltipIfNotSticky(e) {
     tooltip.style.display = 'none';
     tooltip.classList.remove('sticky');
 }
+globalThis.hideTooltipIfNotSticky = hideTooltipIfNotSticky;
 
 function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
     const tooltip = document.getElementById('tile-tooltip');
@@ -2534,6 +2733,9 @@ socket.on('roomJoined', (payload) => {
     try { token = localStorage.getItem('minute_mogul_auth') || ''; } catch (_) { token = ''; }
     try { storedName = localStorage.getItem(NAME_STORAGE_KEY) || ''; } catch (_) { storedName = ''; }
     socket.emit('identify', { playerId: pid, authToken: token, displayName: storedName });
+    setTimeout(() => {
+        DEBUG.init();
+    }, 1000);
 });
 
 // Handle successful identification
@@ -2670,24 +2872,46 @@ socket.on('countdownCancelled', () => {
     }
 });
 
-socket.on('gameStarted', (payload) => {
+socket.on('gameStarted', async (payload) => {
     currentState = payload.gameState;
-    
+
+    // Wait for audio system to be ready before starting gameplay
+    if (!audioManager.isReady()) {
+        console.log('Game started but audio is still loading. Waiting for audio...');
+
+        // Show loading message
+        Toast.show('Loading audio files...', 'info', { ttl: 2000 });
+
+        // Wait for audio to load
+        await new Promise(resolve => {
+            const checkAudioReady = () => {
+                if (audioManager.isReady()) {
+                    resolve();
+                } else {
+                    setTimeout(checkAudioReady, 100);
+                }
+            };
+            checkAudioReady();
+        });
+
+        Toast.show('Audio loaded! Starting game...', 'success', { ttl: 2000 });
+    }
+
     // Redirect to game URL if we're not already there
     const path = window.location.pathname;
     const isOnGameURL = path.match(/\/game\/([A-Z0-9]{6})/);
-    
+
     if (!isOnGameURL && currentRoomId) {
         // Redirect to the game URL
         window.history.replaceState(null, '', `/game/${currentRoomId}`);
     }
-    
+
     showGameView();
     render(currentState);
-    
+
     // Initialize chat system for the game
     setTimeout(initializeChatSystem, 100);
-    
+
     Toast.show('Game started! Good luck!', 'success', { ttl: 4000 });
 });
 
@@ -2866,11 +3090,15 @@ function setupListPropertyControls() {
             const priceInput = document.getElementById('asking-price');
             const price = parseInt(priceInput.value);
             const tileId = confirmBtn.dataset.tileId;
-            
+
             if (price > 0 && tileId) {
+                const tile = getTileById(tileId);
                 socket.emit('listProperty', { tileId, askingPrice: price });
                 modal.style.display = 'none';
                 Toast.show('Property listed for sale!', 'success');
+
+                // Track marketplace listing
+                gaTracker.trackMarketplaceTransaction('list', tile?.type || 'unknown', price);
             }
         });
     }
@@ -3049,13 +3277,21 @@ function getPropertyTypeIcon(type) {
 
 function buyProperty(tileId) {
     if (confirm('Are you sure you want to buy this property?')) {
+        const tile = getTileById(tileId);
         socket.emit('buyPropertyFromMarketplace', { tileId });
+
+        // Track marketplace purchase
+        gaTracker.trackMarketplaceTransaction('buy', tile?.type || 'unknown', tile?.askingPrice || 0);
     }
 }
 
 function unlistProperty(tileId) {
+    const tile = getTileById(tileId);
     socket.emit('unlistProperty', { tileId });
     Toast.show('Property unlisted from marketplace', 'info');
+
+    // Track marketplace unlist
+    gaTracker.trackMarketplaceTransaction('unlist', tile?.type || 'unknown', tile?.askingPrice || 0);
 }
 
 function showListPropertyModal(tileId) {
@@ -3591,12 +3827,33 @@ const gameStateUpdate = (state) => {
     // Check if game has ended (max days reached)
     if (!gameEnded && state.maxDays && state.day >= state.maxDays) {
         gameEnded = true;
+
+        // Track game end event
+        gaTracker.trackGameLifecycle('game_ended', {
+            final_day: state.day,
+            max_days: state.maxDays,
+            player_count: Object.keys(state.players || {}).length,
+            winner_id: state.leaderboard && state.leaderboard.length > 0 ? state.leaderboard[0].playerId : null,
+            winner_net_worth: state.leaderboard && state.leaderboard.length > 0 ? state.leaderboard[0].netWorth : null
+        });
+
         // Show game end banner with current leaderboard
         if (state.leaderboard && state.leaderboard.length > 0) {
             showGameEndBanner(state.leaderboard);
         }
         // Disable all game interactions
         disableGameInteractions();
+    }
+
+    // Track game start when transitioning from waiting room to active game
+    if (state.day === 1 && !gaTracker.gameStartTime) {
+        gaTracker.gameStartTime = Date.now();
+        gaTracker.trackGameLifecycle('game_started', {
+            day: state.day,
+            player_count: Object.keys(state.players || {}).length,
+            grid_size: state.grid ? state.grid.length : null,
+            max_days: state.maxDays
+        });
     }
     
     // If City Hall modal is open, refresh it with new data
@@ -4064,6 +4321,10 @@ function setupChatInput(input, sendBtn, charCounter, type) {
         const message = input.value.trim();
         if (message) {
             socket.emit('sendChatMessage', { message });
+
+            // Track chat message
+            gaTracker.trackChatMessage(message.length, type === 'game');
+
             input.value = '';
             charCounter.textContent = '0';
             charCounter.parentElement.classList.remove('warning', 'danger');
@@ -4159,6 +4420,31 @@ socket.on('chatHistory', (data) => {
 // Update current player ID when we receive welcome message
 socket.on('welcome', (payload) => {
     currentPlayerId = payload.playerId;
+
+    // Set up Google Analytics user tracking
+    gaTracker.setUserProperties(payload.playerId, currentRoomId, payload.gameMode || 'normal');
+
+    // Track page view based on current view
+    if (currentView === VIEWS.WAITING_ROOM) {
+        gaTracker.trackPageView('Waiting Room', {
+            room_id: currentRoomId,
+            is_tutorial: payload.isTutorial || false
+        });
+    } else if (currentView === VIEWS.GAME) {
+        gaTracker.trackPageView('Game View', {
+            room_id: currentRoomId,
+            game_started: true,
+            is_tutorial: payload.isTutorial || false
+        });
+    }
+
+    // Track game lifecycle event
+    gaTracker.trackGameLifecycle('player_joined', {
+        room_id: currentRoomId,
+        is_tutorial: payload.isTutorial || false,
+        player_count: payload.playerCount || 1
+    });
+
     // Initialize chat after we know our player ID
     setTimeout(initializeChatSystem, 100);
 });
@@ -4175,6 +4461,12 @@ window.showDedicationModal = showDedicationModal;
 
 // Initialize chat when page loads
 document.addEventListener('DOMContentLoaded', () => {
+    // Track initial page view
+    gaTracker.trackPageView('Page Load', {
+        url: window.location.pathname,
+        referrer: document.referrer || 'direct'
+    });
+
     // Small delay to ensure DOM is fully loaded
     setTimeout(() => {
         if (currentView === VIEWS.GAME) {

@@ -11,6 +11,18 @@
     <meta property="og:url" content="/">
 
     <title>Minute Mogul - Lobby</title>
+
+    <!-- Google Analytics -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-61TRKYP2RT"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js', new Date());
+        gtag('config', 'G-61TRKYP2RT', {
+            'custom_map': {'dimension1': 'player_id', 'dimension2': 'room_id', 'dimension3': 'game_mode'}
+        });
+    </script>
+
     <style>
         :root {
             --primary-bg: #1a1a1a;
@@ -490,7 +502,23 @@
                 if (result.success) {
                     createSuccess.textContent = `Room created! Code: ${result.roomId}`;
                     createSuccess.style.display = 'block';
-                    
+
+                    // Track successful room creation
+                    if (typeof gtag === 'function') {
+                        gtag('event', 'room_created', {
+                            event_category: 'room',
+                            action: 'room_creation_success',
+                            room_id: result.roomId,
+                            room_settings: {
+                                max_players: data.maxPlayers,
+                                grid_size: data.gridSize,
+                                duration: data.duration,
+                                is_public: data.isPublic,
+                                allow_mid_game_joins: data.allowMidGameJoins
+                            }
+                        });
+                    }
+
                     // Redirect to the room after a short delay
                     setTimeout(() => {
                         window.location.href = `/join/${result.roomId}`;
@@ -501,6 +529,22 @@
             } catch (err) {
                 createError.textContent = err.message;
                 createError.style.display = 'block';
+
+                // Track room creation failure
+                if (typeof gtag === 'function') {
+                    gtag('event', 'room_creation_failed', {
+                        event_category: 'room',
+                        action: 'room_creation_error',
+                        error_message: err.message,
+                        room_settings: {
+                            max_players: data.maxPlayers,
+                            grid_size: data.gridSize,
+                            duration: data.duration,
+                            is_public: data.isPublic,
+                            allow_mid_game_joins: data.allowMidGameJoins
+                        }
+                    });
+                }
             } finally {
                 createBtn.innerHTML = 'Create Room';
                 createBtn.disabled = false;
@@ -511,11 +555,29 @@
         document.getElementById('join-btn').addEventListener('click', () => {
             const roomCode = document.getElementById('room-code').value.trim().toUpperCase();
             if (roomCode.length === 6) {
+                // Track room join attempt
+                if (typeof gtag === 'function') {
+                    gtag('event', 'room_join_attempt', {
+                        event_category: 'room',
+                        action: 'join_by_code',
+                        room_code: roomCode
+                    });
+                }
+
                 window.location.href = `/join/${roomCode}`;
             } else {
                 const joinError = document.getElementById('join-error');
                 joinError.textContent = 'Please enter a valid 6-character room code';
                 joinError.style.display = 'block';
+
+                // Track invalid room code attempt
+                if (typeof gtag === 'function') {
+                    gtag('event', 'room_join_failed', {
+                        event_category: 'room',
+                        action: 'invalid_room_code',
+                        room_code: roomCode
+                    });
+                }
             }
         });
 
@@ -572,6 +634,15 @@
         }
 
         function joinRoom(roomId) {
+            // Track public room join attempt
+            if (typeof gtag === 'function') {
+                gtag('event', 'room_join_attempt', {
+                    event_category: 'room',
+                    action: 'join_public_room',
+                    room_id: roomId
+                });
+            }
+
             window.location.href = `/join/${roomId}`;
         }
 
@@ -601,6 +672,14 @@
             const tutorialBtn = document.getElementById('start-tutorial-btn');
             const originalText = tutorialBtn.innerHTML;
 
+            // Track tutorial start attempt
+            if (typeof gtag === 'function') {
+                gtag('event', 'tutorial_start_attempt', {
+                    event_category: 'tutorial',
+                    action: 'tutorial_button_click'
+                });
+            }
+
             // Show loading state
             tutorialBtn.innerHTML = '<div class="loading"></div>Starting Tutorial...';
             tutorialBtn.disabled = true;
@@ -625,6 +704,15 @@
                 console.log('Tutorial room creation response:', result);
 
                 if (result.success) {
+                    // Track successful tutorial start
+                    if (typeof gtag === 'function') {
+                        gtag('event', 'tutorial_started', {
+                            event_category: 'tutorial',
+                            action: 'tutorial_room_created',
+                            room_id: result.roomId
+                        });
+                    }
+
                     // Redirect to the tutorial room
                     console.log(`Redirecting to tutorial room: /join/${result.roomId}?tutorial=true`);
                     window.location.href = `/join/${result.roomId}?tutorial=true`;
@@ -632,6 +720,15 @@
                     throw new Error(result.error || 'Failed to create tutorial room');
                 }
             } catch (err) {
+                // Track tutorial start failure
+                if (typeof gtag === 'function') {
+                    gtag('event', 'tutorial_start_failed', {
+                        event_category: 'tutorial',
+                        action: 'tutorial_creation_error',
+                        error_message: err.message
+                    });
+                }
+
                 alert('Failed to start tutorial: ' + err.message);
                 tutorialBtn.innerHTML = originalText;
                 tutorialBtn.disabled = false;

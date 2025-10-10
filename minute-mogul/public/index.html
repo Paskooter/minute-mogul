@@ -12,6 +12,17 @@
 
 	<title>Minute Mogul</title>
 	<link rel="stylesheet" href="/style.css">
+
+	<!-- Google Analytics -->
+	<script async src="https://www.googletagmanager.com/gtag/js?id=G-61TRKYP2RT"></script>
+	<script>
+		window.dataLayer = window.dataLayer || [];
+		function gtag(){dataLayer.push(arguments);}
+		gtag('js', new Date());
+		gtag('config', 'G-61TRKYP2RT', {
+			'custom_map': {'dimension1': 'player_id', 'dimension2': 'room_id', 'dimension3': 'game_mode'}
+		});
+	</script>
 </head>
 <body>
 	<div id="app">

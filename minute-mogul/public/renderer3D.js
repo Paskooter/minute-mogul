@@ -108,7 +108,7 @@ class MinuteMogul3DRenderer {
                 if (onProgress) {
                     onProgress(loadedCount, totalModels);
                 }
-                console.log(`Loaded: ${path} (${loadedCount}/${totalModels})`);
+                //console.log(`Loaded: ${path} (${loadedCount}/${totalModels})`);
             } catch (error) {
                 console.error(`Failed to preload ${path}:`, error);
                 loadedCount++;
@@ -408,7 +408,7 @@ class MinuteMogul3DRenderer {
         if (this.tileMap.has(key)) {
             const oldMesh = this.tileMap.get(key);
             
-            console.log(`Removing old tile ${key} (${type} level ${level}) from scene`);
+            //console.log(`Removing old tile ${key} (${type} level ${level}) from scene`);
             
             // Remove from scene immediately
             this.scene.remove(oldMesh);
@@ -482,7 +482,7 @@ class MinuteMogul3DRenderer {
         this.scene.add(mesh);
         this.tileMap.set(key, mesh);
         
-        console.log(`Added new tile ${key} (${type} level ${level}) to scene`);
+        //console.log(`Added new tile ${key} (${type} level ${level}) to scene`);
         
         return mesh;
     }
@@ -610,7 +610,7 @@ class MinuteMogul3DRenderer {
                 group.add(car);
             }
             
-            console.log(`Home Level ${modelLevel}: size=${houseSize.toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
+            //console.log(`Home Level ${modelLevel}: size=${houseSize.toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
             
         } catch (error) {
             console.error(`Failed to load home model for level ${modelLevel}, using fallback geometry`);
@@ -861,7 +861,7 @@ class MinuteMogul3DRenderer {
             
             group.add(model);
             
-            console.log(`Store Level ${modelLevel} (${closed ? 'CLOSED' : 'OPEN'}): size=${Math.max(scaledSize.x, scaledSize.z).toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
+            //console.log(`Store Level ${modelLevel} (${closed ? 'CLOSED' : 'OPEN'}): size=${Math.max(scaledSize.x, scaledSize.z).toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
             
         } catch (error) {
             console.error(`Failed to load store model for level ${modelLevel}, using fallback geometry`);
@@ -1041,7 +1041,7 @@ class MinuteMogul3DRenderer {
             model.position.y = -minY; // Lift model so its bottom is at y=0
             
             // Log for debugging
-            console.log(`City Hall Tier ${tier}: minY=${minY.toFixed(3)}, offset=${(-minY).toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
+            //console.log(`City Hall Tier ${tier}: minY=${minY.toFixed(3)}, offset=${(-minY).toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
             
             // Ensure model has proper materials and shadows
             model.traverse((child) => {
@@ -1221,6 +1221,7 @@ class MinuteMogul3DRenderer {
         
         // Mouse events - attach to window for dragging outside canvas
         canvas.addEventListener('mousedown', this.onMouseDown.bind(this));
+        canvas.addEventListener('mouseleave', this.onMouseLeave.bind(this));
         window.addEventListener('mousemove', this.onMouseMove.bind(this));
         window.addEventListener('mouseup', this.onMouseUp.bind(this));
         canvas.addEventListener('wheel', this.onWheel.bind(this), { passive: false });
@@ -1240,6 +1241,12 @@ class MinuteMogul3DRenderer {
         window.addEventListener('resize', this.onWindowResize.bind(this));
     }
     
+    /**
+     * Mouse leave handler
+     */
+    onMouseLeave() {
+        hideTooltipIfNotSticky();
+    }
     /**
      * Get camera's forward vector projected on the ground plane (for panning)
      */
