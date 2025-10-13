@@ -5,7 +5,7 @@ const { Server } = require('socket.io');
 const crypto = require('crypto');
 require('dotenv').config();
 
-const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep } = require('./game/gameState');
+const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL } = require('./game/gameState');
 const { startGameLoop, processDayCycle } = require('./game/gameLoop');
 
 const PORT = process.env.PORT || 3766;
@@ -1142,7 +1142,11 @@ io.on('connection', (socket) => {
 				tile.missedRentStreak = 0;
 			}
             if (buildingType === 'workplace') {
-                // no extra fields needed yet
+                // Initialize workplace with capacity-based job system
+				tile.capacity = WORKPLACE_BASE_CAPACITY;
+				tile.allowanceCap = WORKPLACE_BASE_ALLOWANCE_CAP;
+				tile.allowanceIncrease = WORKPLACE_ALLOWANCE_INCREASE;
+				tile.employees = []; // Track permanently employed citizens
             }
             if (buildingType === 'apartment') {
 				// Initialize apartment with level 1 (2 units capacity)
@@ -1302,6 +1306,17 @@ io.on('connection', (socket) => {
 				}
 			}
 			
+			// Release workplace employees and reset their allowance caps
+			if (tile.type === 'workplace' && tile.employees) {
+				for (const employeeId of tile.employees) {
+					if (employeeId) {
+						const citizen = (gameState.citizens || []).find((c) => c.id === employeeId);
+						// Note: Allowance caps are applied during daily cycle, not stored on citizens
+						// The job assignment system will handle this automatically
+					}
+				}
+			}
+			
 			// Demolish building to empty land (free, no money returned)
 			// Preserve the land value - only remove the building
 			const preservedLandValue = tile.landValue || DEFAULT_VALUES.empty.value;
@@ -1321,6 +1336,10 @@ io.on('connection', (socket) => {
 			tile.maxUnits = 0;
 			tile.unitRents = [];
 			tile.unitOccupants = [];
+			tile.capacity = 0;
+			tile.allowanceCap = 0;
+			tile.allowanceIncrease = 0;
+			tile.employees = [];
 			
 			gameState.actionLog.unshift({
 				at: Date.now(),
@@ -1349,7 +1368,7 @@ io.on('connection', (socket) => {
 			const tile = getTileById(data && data.tileId, gameState);
 			if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
-			if (!['home', 'store', 'apartment'].includes(tile.type)) throw new Error('Not upgradable');
+			if (!['home', 'store', 'apartment', 'workplace'].includes(tile.type)) throw new Error('Not upgradable');
 			if (tile.level >= 5) throw new Error('Max level');
 			
 			// Calculate upgrade cost with civic standing discount
@@ -1378,6 +1397,27 @@ io.on('connection', (socket) => {
                 }
 
                 upgradeCost = Math.floor(assessedValue * 0.8);
+            }
+
+            if (tile.type === 'workplace') {
+                // Fixed upgrade costs for workplace (exponential progression)
+                // Level 1->2: $1000, 2->3: $2000, 3->4: $4000, 4->5: $8000
+                switch (tile.level) {
+                    case 1:
+                        upgradeCost = 1000;
+                        break;
+                    case 2:
+                        upgradeCost = 2000;
+                        break;
+                    case 3:
+                        upgradeCost = 4000;
+                        break;
+                    case 4:
+                        upgradeCost = 8000;
+                        break;
+                    default:
+                        upgradeCost = Math.floor(tile.value * 0.8);
+                }
             }
 			
 			// Apply civic standing discount (5-10% based on standing)
@@ -1426,6 +1466,12 @@ io.on('connection', (socket) => {
 				tile.unitOccupants.push(null); // No occupant initially
 
 				// Note: Daily maintenance calculation will be handled in gameLoop.js
+			}
+			if (tile.type === 'workplace') {
+				// Each upgrade increases capacity by +1 job slot and allowance cap by +$10
+				tile.capacity = WORKPLACE_BASE_CAPACITY + (tile.level - 1) * WORKPLACE_CAPACITY_PER_LEVEL;
+				tile.allowanceCap = WORKPLACE_BASE_ALLOWANCE_CAP + (tile.level - 1) * WORKPLACE_ALLOWANCE_CAP_PER_LEVEL;
+				// allowanceIncrease stays constant at all levels
 			}
             gameState.actionLog.unshift({ 
 				at: Date.now(), 

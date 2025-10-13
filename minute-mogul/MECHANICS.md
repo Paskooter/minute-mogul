@@ -30,7 +30,7 @@ This document describes all core mechanics implemented in the backend simulation
   - empty: $50
   - home: $100 (rent defaults to $10)
   - store: $300 (operates with `markup`, op. cost $5/day)
-  - workplace: $200
+  - workplace: $750
 
 - Ownership
   - City-owned tiles (`ownerId: 'natural'`) are operational (earnings/rent flow to no one) and purchasable by players for current `value`.
@@ -43,8 +43,10 @@ This document describes all core mechanics implemented in the backend simulation
 - State per citizen: `{ id, dailyAllowance, homeTileId, stayedThisDay }`
 - Allowance rules (evaluated daily):
   - If housed and not evicted during the day:
-    - Increase allowance by +1 (capped at $50)
-    - Workplace buff: If the home is within Manhattan radius ≤2 of any `workplace`, increase by +2 and cap at $75
+    - Base increase: +$1 (capped at $50)
+    - Workplace employment: If the citizen is assigned to a workplace job slot (based on capacity and proximity):
+      - Allowance increase: +$2 per day (constant at all workplace levels)
+      - Allowance cap: varies by workplace level (Level 1: $60, Level 5: $100)
     - Economic Boom event: temporary +$10 spending money (doesn't affect base allowance)
   - If not staying housed, allowance is floored to minimum (base $20; Recession event lowers the floor by $5 to minimum 0)
 
@@ -99,9 +101,10 @@ Scheduling: When no event is active and the day reaches `nextEventDay`, a new ev
    - Reset per-tile metrics:
      - stores: `dailyCustomers = 0`, `dailyProfit = 0`
      - homes: `dailyRentCollected = 0`, `dailyMaintenancePaid = 0`
+   - **Job assignment phase**: Assign housed citizens to workplace job slots based on capacity and proximity
 
 2) Citizen processing
-   - Allowance update per rules above
+   - Allowance update per rules above (with workplace employment bonuses if assigned)
    - Rent payment (if housed):
      - Monopoly multipliers (see below)
      - Market & events modifiers:
@@ -160,12 +163,37 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 
 ---
 
-### Workplace Buff (Economic Engine Building)
+### Workplace System (Capacity-Based Employment)
 
 - Type: `workplace`
-- Effect on homes within Manhattan radius ≤2:
-  - If citizen stays housed, next-day allowance increase is +2 instead of +1
-  - Allowance cap increased from $50 to $75
+- Build Cost: $750
+- Upgradeable: Yes (Level 1-5)
+
+**Job Assignment Mechanics:**
+- Each workplace has a limited capacity of "job slots"
+- At the start of each day, citizens are assigned to workplaces based on:
+  - Workplace capacity (how many jobs are available)
+  - Proximity (Manhattan distance from citizen's home to workplace)
+  - Closest citizens get priority up to the workplace's capacity
+- Citizens without job assignments receive base allowance increases only
+
+**Level Progression:**
+
+| Level | Capacity | Allowance Cap | Daily Increase | Upgrade Cost |
+|-------|----------|---------------|----------------|--------------|
+| 1     | 4 jobs   | $60          | +$2            | $750 (build) |
+| 2     | 5 jobs   | $70          | +$2            | $1,000       |
+| 3     | 6 jobs   | $80          | +$2            | $2,000       |
+| 4     | 7 jobs   | $90          | +$2            | $4,000       |
+| 5     | 8 jobs   | $100         | +$2            | $8,000       |
+
+**Key Features:**
+- Each level adds +1 job slot capacity
+- Each level adds +$10 to the allowance cap for employed citizens
+- Daily allowance increase remains constant at +$2 for all levels
+- Upgrade costs scale exponentially (doubles each level)
+- Multiple workplaces can exist, each with independent job slots
+- Citizens can only be employed at one workplace at a time
 
 ---
 
@@ -177,16 +205,20 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 
 - Building
   - On owned `empty` tiles:
-    - `home` ($100), `store` ($300), `workplace` ($200)
+    - `home` ($100), `store` ($300), `workplace` ($750)
   - Sets level to 1 and initializes type-specific fields
 
 - Upgrading
-  - Applicable to `home` or `store` (not `empty`)
-  - Cost: 80% of current `value`
+  - Applicable to `home`, `store`, `apartment`, and `workplace` (not `empty`)
+  - Cost varies by building type:
+    - Homes & Stores: 80% of current `value`
+    - Apartments: 80% of assessed value (minimum thresholds per level)
+    - Workplaces: Fixed exponential costs ($1k, $2k, $4k, $8k for levels 2-5)
   - Effects:
     - `level += 1`
-    - `value *= 1.5`
+    - `value *= 1.5` (homes, stores)
     - For homes: `rent *= 1.3`
+    - For workplaces: +1 job slot capacity, +$10 allowance cap
 
 - Pricing controls
   - Homes: set `rent` (≥ $10)

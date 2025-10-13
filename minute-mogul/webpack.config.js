@@ -1,4 +1,6 @@
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const TerserPlugin = require('terser-webpack-plugin');
 const CopyPlugin = require('copy-webpack-plugin');
 
@@ -68,11 +70,51 @@ module.exports = (env, argv) => {
             from: 'public',
             to: '.',
             globOptions: {
-              ignore: ['**/*.html', '**/client.js', '**/dist/**']
+              ignore: ['**/*.html', '**/client.js', '**/dist/**', '**/models/**']
             }
+          },
+          // Hash 3D model files for cache busting
+          {
+            from: 'public/models/*.glb',
+            to: 'models/[name].[contenthash:8].glb',
+            noErrorOnMissing: true
           }
         ]
-      })
+      }),
+      // Custom plugin to hash 3D models and generate manifest
+      {
+        apply: (compiler) => {
+          compiler.hooks.afterEmit.tap('Hash3DModels', (compilation) => {
+            const modelsDir = path.join(__dirname, 'public', 'dist', 'models');
+            const manifestPath = path.join(__dirname, 'public', 'dist', 'model-manifest.json');
+
+            // Check if models directory exists
+            if (!fs.existsSync(modelsDir)) {
+              return;
+            }
+
+            const manifest = {};
+
+            // Read all .glb files in the models directory
+            const files = fs.readdirSync(modelsDir);
+
+            files.forEach(file => {
+              if (file.endsWith('.glb')) {
+                const filePath = path.join(modelsDir, file);
+                const originalName = path.basename(file, '.glb');
+
+                // Extract the base name (e.g., "home_1" from "home_1.abc123.glb")
+                const baseName = originalName.replace(/\.[a-f0-9]+$/, '');
+
+                manifest[baseName] = `/models/${file}`;
+              }
+            });
+
+            // Write the manifest file
+            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+          });
+        }
+      }
     ],
     resolve: {
       extensions: ['.js']

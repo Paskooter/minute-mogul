@@ -4,15 +4,20 @@ const DEFAULT_VALUES = {
 	empty: { value: 50, rent: 0 },
 	home: { value: 100, rent: 10 },
 	store: { value: 300, rent: 0 },
-	workplace: { value: 200, rent: 0 },
+	workplace: { value: 750, rent: 0 },
 	apartment: { value: 2500, rent: 0 }, // Base apartment cost, rent handled per unit
 };
 
 // Citizens and economy constants
 const ALLOWANCE_MIN = 20;
 const ALLOWANCE_MAX = 50;
-const ALLOWANCE_MAX_BUFFED = 75;
-const WORKPLACE_RADIUS = 2; // Manhattan radius
+
+// Workplace constants - capacity-based job system
+const WORKPLACE_BASE_CAPACITY = 4; // Level 1: 4 job slots
+const WORKPLACE_BASE_ALLOWANCE_CAP = 60; // Level 1: $60 allowance cap
+const WORKPLACE_ALLOWANCE_INCREASE = 2; // Constant +$2 daily allowance increase at all levels
+const WORKPLACE_CAPACITY_PER_LEVEL = 1; // +1 job slot per level
+const WORKPLACE_ALLOWANCE_CAP_PER_LEVEL = 10; // +$10 allowance cap per level
 
 // Calculate resource counts based on grid size
 function calculateResourceCounts(gridSize) {
@@ -751,11 +756,15 @@ module.exports = {
 	calculateResourceCounts,
 	ALLOWANCE_MIN,
 	ALLOWANCE_MAX,
-	ALLOWANCE_MAX_BUFFED,
 	resetDailyStoreMetrics,
-	WORKPLACE_RADIUS,
 	updateHeatmap,
 	updateMarketConditions,
+	// Workplace constants
+	WORKPLACE_BASE_CAPACITY,
+	WORKPLACE_BASE_ALLOWANCE_CAP,
+	WORKPLACE_ALLOWANCE_INCREASE,
+	WORKPLACE_CAPACITY_PER_LEVEL,
+	WORKPLACE_ALLOWANCE_CAP_PER_LEVEL,
 	// City Hall exports
 	CITY_HALL_TIERS,
 	CITY_HALL_FOUNDATION_COST,

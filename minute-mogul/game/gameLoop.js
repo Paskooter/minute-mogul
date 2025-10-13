@@ -1,4 +1,4 @@
-const { resetDailyStoreMetrics, ALLOWANCE_MIN, ALLOWANCE_MAX, ALLOWANCE_MAX_BUFFED, updateHeatmap, updateMarketConditions, CITY_HALL_TIERS, getCityHallTier, getNextCityHallTier, getTileById } = require('./gameState');
+const { resetDailyStoreMetrics, ALLOWANCE_MIN, ALLOWANCE_MAX, updateHeatmap, updateMarketConditions, CITY_HALL_TIERS, getCityHallTier, getNextCityHallTier, getTileById, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL } = require('./gameState');
 
 function getTile(r, c, gameState) {
 	return gameState.grid?.[r]?.[c] || null;
@@ -94,18 +94,83 @@ function recomputeMonopolyFlags(gameState) {
 	}
 }
 
-function isHomeBuffedByWorkplace(r, c, gameState) {
+/**
+ * Assigns citizens to workplaces with permanent employment.
+ * Citizens keep their jobs until they move away or the workplace is demolished.
+ * Returns a map of citizenId -> { allowanceCap, allowanceIncrease }
+ */
+function assignCitizensToWorkplaces(gameState) {
 	const gridSize = gameState.gridSize || 10;
-	// check any workplace in Manhattan radius 2
-	for (let rr = Math.max(0, r - 2); rr <= Math.min(gridSize - 1, r + 2); rr += 1) {
-		for (let cc = Math.max(0, c - 2); cc <= Math.min(gridSize - 1, c + 2); cc += 1) {
-			if (Math.abs(rr - r) + Math.abs(cc - c) <= 2) {
-				const t = getTile(rr, cc, gameState);
-				if (t && t.type === 'workplace') return true;
+	const jobAssignments = {}; // citizenId -> { allowanceCap, allowanceIncrease }
+	const employedCitizens = new Set(); // Track who's already employed
+	
+	// Process each workplace
+	for (let r = 0; r < gridSize; r++) {
+		for (let c = 0; c < gridSize; c++) {
+			const workplace = getTile(r, c, gameState);
+			if (!workplace || workplace.type !== 'workplace' || !workplace.ownerId) continue;
+			
+			// Initialize employees array if missing
+			if (!workplace.employees) {
+				workplace.employees = [];
+			}
+			
+			const level = workplace.level || 1;
+			const capacity = WORKPLACE_BASE_CAPACITY + (level - 1) * WORKPLACE_CAPACITY_PER_LEVEL;
+			const allowanceCap = WORKPLACE_BASE_ALLOWANCE_CAP + (level - 1) * WORKPLACE_ALLOWANCE_CAP_PER_LEVEL;
+			const benefits = {
+				allowanceCap,
+				allowanceIncrease: WORKPLACE_ALLOWANCE_INCREASE
+			};
+			
+			// Step 1: Validate current employees (remove homeless/invalid citizens)
+			const validEmployees = [];
+			for (const employeeId of workplace.employees) {
+				const citizen = (gameState.citizens || []).find(c => c.id === employeeId);
+				// Keep employee if they're still housed
+				if (citizen && citizen.homeTileId) {
+					validEmployees.push(employeeId);
+					jobAssignments[employeeId] = benefits;
+					employedCitizens.add(employeeId);
+				}
+			}
+			workplace.employees = validEmployees;
+			
+			// Step 2: Fill empty job slots with closest unemployed citizens
+			const openSlots = capacity - workplace.employees.length;
+			if (openSlots > 0) {
+				// Find unemployed housed citizens with distances
+				const candidates = [];
+				for (const citizen of gameState.citizens || []) {
+					if (citizen.homeTileId && !employedCitizens.has(citizen.id)) {
+						const [hr, hc] = citizen.homeTileId.split('-').map(x => Number(x));
+						const distance = Math.abs(r - hr) + Math.abs(c - hc);
+						if (distance <= (level <= 3 ? 2 : 3)) candidates.push({ citizen, distance });
+					}
+				}
+				
+				// Sort by distance (closest first) and hire up to openSlots
+				candidates.sort((a, b) => a.distance - b.distance);
+				const toHire = candidates.slice(0, openSlots);
+				
+				for (const { citizen } of toHire) {
+					workplace.employees.push(citizen.id);
+					jobAssignments[citizen.id] = benefits;
+					employedCitizens.add(citizen.id);
+				}
 			}
 		}
 	}
-	return false;
+	
+	return jobAssignments;
+}
+
+/**
+ * Get workplace benefits for a specific citizen.
+ * Returns { allowanceCap, allowanceIncrease } if employed, or null if not.
+ */
+function getCitizenWorkplaceBenefits(citizenId, jobAssignments) {
+	return jobAssignments[citizenId] || null;
 }
 
 function findContiguousHomeGroups(ownerId, gameState) {
@@ -621,6 +686,9 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 	// PHASE 1: Process homeless citizens FIRST - they get priority for vacant homes
 	processHomelessHousing(gameState);
 
+	// PHASE 1.5: Assign citizens to workplaces based on capacity and proximity
+	const jobAssignments = assignCitizensToWorkplaces(gameState);
+
 	// PHASE 2: Process housed citizens (allowance, proactive moves, rent, shopping)
 	for (const citizen of gameState.citizens || []) {
 		// Skip economic activity for homeless citizens
@@ -634,23 +702,24 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 		// collect allowance with simple cap growth if stayed PREVIOUS day
 		// (stayedThisDay reflects previous day's success at this point)
 		const oldAllowance = citizen.dailyAllowance;
-					if (citizen.stayedThisDay) {
+		if (citizen.stayedThisDay) {
+			// Check if citizen has a job at a workplace
+			const workplaceBenefits = getCitizenWorkplaceBenefits(citizen.id, jobAssignments);
 			let cap = ALLOWANCE_MAX;
 			let inc = 1;
-			if (citizen.homeTileId) {
-				const [hr, hc] = citizen.homeTileId.split('-').map((x) => Number(x));
-				if (isHomeBuffedByWorkplace(hr, hc, gameState)) {
-					cap = ALLOWANCE_MAX_BUFFED;
-					inc = 2;
-				}
+			
+			if (workplaceBenefits) {
+				cap = workplaceBenefits.allowanceCap;
+				inc = workplaceBenefits.allowanceIncrease;
 			}
+			
 			citizen.dailyAllowance = Math.min(cap, citizen.dailyAllowance + inc);
 		} else {
-							let base = ALLOWANCE_MIN;
-							if (gameState.currentEvent && gameState.currentEvent.type === 'recession') {
-									base = Math.max(0, base - 5);
-							}
-							citizen.dailyAllowance = Math.max(base, citizen.dailyAllowance);
+			let base = ALLOWANCE_MIN;
+			if (gameState.currentEvent && gameState.currentEvent.type === 'recession') {
+				base = Math.max(0, base - 5);
+			}
+			citizen.dailyAllowance = Math.max(base, citizen.dailyAllowance);
 		}
 		
 		// Debug: Log allowance changes for first few citizens
@@ -1074,6 +1143,9 @@ function processDayCycleOld(gameState, roomId = null) {
 	// PHASE 1: Process homeless citizens FIRST - they get priority for vacant homes
 	processHomelessHousing(gameState);
 
+	// PHASE 1.5: Assign citizens to workplaces based on capacity and proximity
+	const jobAssignments = assignCitizensToWorkplaces(gameState);
+
 	// PHASE 2: Process housed citizens (allowance, proactive moves, rent, shopping)
 	for (const citizen of gameState.citizens || []) {
 		// Skip economic activity for homeless citizens
@@ -1087,23 +1159,24 @@ function processDayCycleOld(gameState, roomId = null) {
 		// collect allowance with simple cap growth if stayed PREVIOUS day
 		// (stayedThisDay reflects previous day's success at this point)
 		const oldAllowance = citizen.dailyAllowance;
-        if (citizen.stayedThisDay) {
+		if (citizen.stayedThisDay) {
+			// Check if citizen has a job at a workplace
+			const workplaceBenefits = getCitizenWorkplaceBenefits(citizen.id, jobAssignments);
 			let cap = ALLOWANCE_MAX;
 			let inc = 1;
-			if (citizen.homeTileId) {
-				const [hr, hc] = citizen.homeTileId.split('-').map((x) => Number(x));
-				if (isHomeBuffedByWorkplace(hr, hc, gameState)) {
-					cap = ALLOWANCE_MAX_BUFFED;
-					inc = 2;
-				}
+			
+			if (workplaceBenefits) {
+				cap = workplaceBenefits.allowanceCap;
+				inc = workplaceBenefits.allowanceIncrease;
 			}
+			
 			citizen.dailyAllowance = Math.min(cap, citizen.dailyAllowance + inc);
 		} else {
-            let base = ALLOWANCE_MIN;
-            if (gameState.currentEvent && gameState.currentEvent.type === 'recession') {
-                base = Math.max(0, base - 5);
-            }
-            citizen.dailyAllowance = Math.max(base, citizen.dailyAllowance);
+			let base = ALLOWANCE_MIN;
+			if (gameState.currentEvent && gameState.currentEvent.type === 'recession') {
+				base = Math.max(0, base - 5);
+			}
+			citizen.dailyAllowance = Math.max(base, citizen.dailyAllowance);
 		}
 		
 		// Debug: Log allowance changes for first few citizens

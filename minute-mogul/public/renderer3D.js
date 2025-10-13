@@ -5,13 +5,75 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 class MinuteMogul3DRenderer {
+    // Model manifest for cache-busted 3D model paths
+    static modelManifest = null;
+
+    // Load model manifest for cache busting
+    static async loadModelManifest() {
+        if (this.modelManifest) {
+            return this.modelManifest;
+        }
+
+        try {
+            const response = await fetch('/model-manifest.json');
+            if (response.ok) {
+                this.modelManifest = await response.json();
+                console.log('Loaded model manifest:', this.modelManifest);
+                return this.modelManifest;
+            }
+        } catch (error) {
+            console.warn('Could not load model manifest, using fallback paths:', error);
+        }
+
+        // Fallback: create manifest from original paths if manifest doesn't exist
+        this.modelManifest = {
+            'cityhall_1': '/models/cityhall_1.glb',
+            'cityhall_2': '/models/cityhall_2.glb',
+            'cityhall_3': '/models/cityhall_3.glb',
+            'cityhall_4': '/models/cityhall_4.glb',
+            'cityhall_5': '/models/cityhall_5.glb',
+            'home_1': '/models/home_1.glb',
+            'home_2': '/models/home_2.glb',
+            'home_3': '/models/home_3.glb',
+            'home_4': '/models/home_4.glb',
+            'home_5': '/models/home_5.glb',
+            'store_1': '/models/store_1.glb',
+            'store_2': '/models/store_2.glb',
+            'store_3': '/models/store_3.glb',
+            'store_4': '/models/store_4.glb',
+            'store_5': '/models/store_5.glb',
+            'workplace_1': '/models/workplace_1.glb',
+            'workplace_2': '/models/workplace_2.glb',
+            'workplace_3': '/models/workplace_3.glb',
+            'workplace_4': '/models/workplace_4.glb',
+            'workplace_5': '/models/workplace_5.glb',
+            'apartment_1': '/models/apartment_1.glb',
+            'apartment_2': '/models/apartment_2.glb',
+            'apartment_3': '/models/apartment_3.glb',
+            'apartment_4': '/models/apartment_4.glb',
+            'apartment_5': '/models/apartment_5.glb'
+        };
+
+        return this.modelManifest;
+    }
+
+    // Get hashed model path for a given base name
+    static getModelPath(baseName) {
+        return this.modelManifest ? this.modelManifest[baseName] : `/models/${baseName}.glb`;
+    }
+
     constructor(containerElement) {
         this.container = containerElement;
         this.scene = null;
         this.camera = null;
         this.renderer = null;
+        this.composer = null; // Post-processing composer
+        this.pixelSize = null; // Pixel size for retro effect (null = disabled, higher = more pixelated)
         this.raycaster = new THREE.Raycaster();
         this.mouse = new THREE.Vector2();
         
@@ -79,34 +141,41 @@ class MinuteMogul3DRenderer {
      */
     async preloadModels(onProgress) {
         console.log('Preloading 3D models...');
-        
+
+        // Load the model manifest first
+        await MinuteMogul3DRenderer.loadModelManifest();
+
         const modelPaths = [
             // City Hall models
-            '/models/cityhall_1.glb',
-            '/models/cityhall_2.glb',
-            '/models/cityhall_3.glb',
-            '/models/cityhall_4.glb',
-            '/models/cityhall_5.glb',
+            MinuteMogul3DRenderer.getModelPath('cityhall_1'),
+            MinuteMogul3DRenderer.getModelPath('cityhall_2'),
+            MinuteMogul3DRenderer.getModelPath('cityhall_3'),
+            MinuteMogul3DRenderer.getModelPath('cityhall_4'),
+            MinuteMogul3DRenderer.getModelPath('cityhall_5'),
             // Home models
-            '/models/home_1.glb',
-            '/models/home_2.glb',
-            '/models/home_3.glb',
-            '/models/home_4.glb',
-            '/models/home_5.glb',
+            MinuteMogul3DRenderer.getModelPath('home_1'),
+            MinuteMogul3DRenderer.getModelPath('home_2'),
+            MinuteMogul3DRenderer.getModelPath('home_3'),
+            MinuteMogul3DRenderer.getModelPath('home_4'),
+            MinuteMogul3DRenderer.getModelPath('home_5'),
             // Store models
-            '/models/store_1.glb',
-            '/models/store_2.glb',
-            '/models/store_3.glb',
-            '/models/store_4.glb',
-            '/models/store_5.glb',
-            // Workplace models (only level 1 for now)
-            '/models/workplace_1.glb',
+            MinuteMogul3DRenderer.getModelPath('store_1'),
+            MinuteMogul3DRenderer.getModelPath('store_2'),
+            MinuteMogul3DRenderer.getModelPath('store_3'),
+            MinuteMogul3DRenderer.getModelPath('store_4'),
+            MinuteMogul3DRenderer.getModelPath('store_5'),
+            // Workplace models
+            MinuteMogul3DRenderer.getModelPath('workplace_1'),
+            MinuteMogul3DRenderer.getModelPath('workplace_2'),
+            MinuteMogul3DRenderer.getModelPath('workplace_3'),
+            MinuteMogul3DRenderer.getModelPath('workplace_4'),
+            MinuteMogul3DRenderer.getModelPath('workplace_5'),
             // Apartment models
-            '/models/apartment_1.glb',
-            '/models/apartment_2.glb',
-            '/models/apartment_3.glb',
-            '/models/apartment_4.glb',
-            '/models/apartment_5.glb'
+            MinuteMogul3DRenderer.getModelPath('apartment_1'),
+            MinuteMogul3DRenderer.getModelPath('apartment_2'),
+            MinuteMogul3DRenderer.getModelPath('apartment_3'),
+            MinuteMogul3DRenderer.getModelPath('apartment_4'),
+            MinuteMogul3DRenderer.getModelPath('apartment_5')
         ];
         
         const totalModels = modelPaths.length;
@@ -177,6 +246,9 @@ class MinuteMogul3DRenderer {
             
             this.container.appendChild(this.renderer.domElement);
             
+            // Setup post-processing with pixelizer effect
+            this.setupPostProcessing();
+            
             // Add lights
             this.setupLighting();
             
@@ -242,6 +314,95 @@ class MinuteMogul3DRenderer {
         }
         
         console.log(`Grid size updated from ${oldGridSize}x${oldGridSize} to ${newGridSize}x${newGridSize}`);
+    }
+    
+    /**
+     * Setup post-processing pipeline with pixelizer effect
+     */
+    setupPostProcessing() {
+        // Only setup if pixelization is enabled
+        if (this.pixelSize === null) {
+            console.log('Pixelizer disabled - using standard rendering');
+            return;
+        }
+        
+        // Create effect composer
+        this.composer = new EffectComposer(this.renderer);
+        
+        // Add render pass
+        const renderPass = new RenderPass(this.scene, this.camera);
+        this.composer.addPass(renderPass);
+        
+        // Create custom pixelizer shader
+        const PixelizerShader = {
+            uniforms: {
+                'tDiffuse': { value: null },
+                'resolution': { value: new THREE.Vector2(this.container.clientWidth, this.container.clientHeight) },
+                'pixelSize': { value: this.pixelSize }
+            },
+            vertexShader: `
+                varying vec2 vUv;
+                void main() {
+                    vUv = uv;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D tDiffuse;
+                uniform vec2 resolution;
+                uniform float pixelSize;
+                varying vec2 vUv;
+                
+                void main() {
+                    // Calculate pixelated coordinates
+                    vec2 dxy = pixelSize / resolution;
+                    vec2 coord = dxy * floor(vUv / dxy);
+                    
+                    // Sample the texture at pixelated coordinates
+                    gl_FragColor = texture2D(tDiffuse, coord);
+                }
+            `
+        };
+        
+        // Add pixelizer pass
+        this.pixelizerPass = new ShaderPass(PixelizerShader);
+        this.pixelizerPass.renderToScreen = true;
+        this.composer.addPass(this.pixelizerPass);
+        
+        console.log('Post-processing pixelizer effect initialized with pixel size:', this.pixelSize);
+    }
+    
+    /**
+     * Update pixelizer settings
+     * @param {number|null} size - Pixel size (1-20) or null to disable
+     */
+    setPixelSize(size) {
+        const oldPixelSize = this.pixelSize;
+        
+        // Allow null to disable, or clamp between 1 and 20
+        if (size === null) {
+            this.pixelSize = null;
+        } else {
+            this.pixelSize = Math.max(1, Math.min(20, size));
+        }
+        
+        // If toggling between enabled/disabled, need to rebuild post-processing
+        const wasEnabled = oldPixelSize !== null;
+        const isEnabled = this.pixelSize !== null;
+        
+        if (wasEnabled !== isEnabled) {
+            // State changed - rebuild post-processing pipeline
+            if (this.composer) {
+                this.composer.dispose();
+                this.composer = null;
+                this.pixelizerPass = null;
+            }
+            this.setupPostProcessing();
+            console.log(isEnabled ? 'Pixelizer enabled' : 'Pixelizer disabled');
+        } else if (this.pixelizerPass && this.pixelSize !== null) {
+            // Just update the pixel size value
+            this.pixelizerPass.uniforms.pixelSize.value = this.pixelSize;
+        }
     }
     
     setupLighting() {
@@ -558,7 +719,7 @@ class MinuteMogul3DRenderer {
         
         // Clamp level to 1-5 range for model selection
         const modelLevel = Math.max(1, Math.min(5, level));
-        const modelPath = `/models/home_${modelLevel}.glb`;
+        const modelPath = MinuteMogul3DRenderer.getModelPath(`home_${modelLevel}`);
         
         const group = new THREE.Group();
         
@@ -777,7 +938,7 @@ class MinuteMogul3DRenderer {
         
         // Clamp level to 1-5 range for model selection
         const modelLevel = Math.max(1, Math.min(5, level));
-        const modelPath = `/models/store_${modelLevel}.glb`;
+        const modelPath = MinuteMogul3DRenderer.getModelPath(`store_${modelLevel}`);
         
         const group = new THREE.Group();
         
@@ -901,11 +1062,11 @@ class MinuteMogul3DRenderer {
     }
     
     /**
-     * Create a workplace building by loading the model (always level 1 for now)
+     * Create a workplace building by loading the model for the specified level
      */
     async createWorkplaceBuilding(level) {
-        // For now, always use level 1 workplace model since workplaces don't upgrade yet
-        const modelPath = `/models/workplace_1.glb`;
+        // Load the appropriate workplace model based on level
+        const modelPath = MinuteMogul3DRenderer.getModelPath(`workplace_${level}`);
         
         const group = new THREE.Group();
         
@@ -956,7 +1117,7 @@ class MinuteMogul3DRenderer {
             //console.log(`Workplace: size=${Math.max(scaledSize.x, scaledSize.z).toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
             
         } catch (error) {
-            console.error(`Failed to load workplace model, using fallback geometry`);
+            console.error(`Failed to load workplace level ${level} model, using fallback geometry:`, error);
             
             // Fallback to simple geometry
             const fallbackSize = 0.45 + (level * 0.05);
@@ -985,7 +1146,7 @@ class MinuteMogul3DRenderer {
     async createApartmentBuilding(level) {
         // Clamp level to 1-5 range for model selection
         const modelLevel = Math.max(1, Math.min(5, level));
-        const modelPath = `/models/apartment_${modelLevel}.glb`;
+        const modelPath = MinuteMogul3DRenderer.getModelPath(`apartment_${modelLevel}`);
         
         const group = new THREE.Group();
         
@@ -1118,7 +1279,7 @@ class MinuteMogul3DRenderer {
         if (tierAdjusted > 5) tierAdjusted = 5;
         
         // Load the appropriate model based on tier
-        const modelPath = `/models/cityhall_${tierAdjusted}.glb`;
+        const modelPath = MinuteMogul3DRenderer.getModelPath(`cityhall_${tierAdjusted}`);
         
         try {
             const model = await this.loadModel(modelPath);
@@ -2239,6 +2400,16 @@ class MinuteMogul3DRenderer {
         this.camera.updateProjectionMatrix();
 
         this.renderer.setSize(width, height);
+        
+        // Update composer size
+        if (this.composer) {
+            this.composer.setSize(width, height);
+        }
+        
+        // Update pixelizer resolution
+        if (this.pixelizerPass) {
+            this.pixelizerPass.uniforms.resolution.value.set(width, height);
+        }
 
         // Update grid label scales to maintain constant screen size
         this.updateAllGridLabelScales();
@@ -2262,7 +2433,12 @@ class MinuteMogul3DRenderer {
         // Update hotspot particle effects
         this.animateHotspotEffects();
 
-        this.renderer.render(this.scene, this.camera);
+        // Render with post-processing
+        if (this.composer) {
+            this.composer.render();
+        } else {
+            this.renderer.render(this.scene, this.camera);
+        }
     }
     
     /**
@@ -2445,6 +2621,9 @@ class MinuteMogul3DRenderer {
     dispose() {
         this.clearGrid();
         this.clearGridLabels();
+        if (this.composer) {
+            this.composer.dispose();
+        }
         this.renderer.dispose();
         this.container.removeChild(this.renderer.domElement);
     }

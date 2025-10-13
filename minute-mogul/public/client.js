@@ -526,6 +526,7 @@ let timeOffset = 0; // Difference between client and server time
 const NAME_STORAGE_KEY = 'minute_mogul_display_name';
 const HOME_BUILD_COST = 100;
 const STORE_BUILD_COST = 300;
+const WORKPLACE_BUILD_COST = 750;
 let tooltipHandlersSetup = false;
 let gridHandlersSetup = false;
 let hoverTileId = null;
@@ -589,7 +590,7 @@ function showModelLoadingScreen() {
 	`;
 	
 	const subtitle = document.createElement('p');
-	subtitle.textContent = 'Loading 3D models...';
+	subtitle.textContent = 'Loading assets...';
 	subtitle.style.cssText = `
 		margin-bottom: 20px;
 		color: #94a3b8;
@@ -1402,10 +1403,10 @@ function appendTileControls(container, state, tile) {
 		buildWorkplace.setAttribute('data-action', 'build');
 		buildWorkplace.setAttribute('data-tile-id', tile.id);
 		buildWorkplace.style.marginLeft = '8px';
-		buildWorkplace.textContent = 'Build Workplace - $200';
+		buildWorkplace.textContent = `Build Workplace - $${WORKPLACE_BUILD_COST}`;
 		buildWorkplace.addEventListener('click', () => {
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'workplace' });
-			gaTracker.trackBuildingAction('build', 'workplace', 200, tile.id);
+			gaTracker.trackBuildingAction('build', 'workplace', WORKPLACE_BUILD_COST, tile.id);
 		});
 		addButtonSounds(buildWorkplace, 'click', 4);
 
@@ -1670,7 +1671,7 @@ function appendTileControls(container, state, tile) {
             container.appendChild(reopenBtn);
         }
 		// Upgrade button for buildings - workplace soon
-		if (['home', 'store', /*'workplace',*/ 'apartment'].includes(tile.type) && tile.level < 5) {
+		if (['home', 'store', 'workplace', 'apartment'].includes(tile.type) && tile.level < 5) {
 			const upgradeBtn = document.createElement('button');
 			upgradeBtn.className = 'buy-button';
 			upgradeBtn.setAttribute('data-action', 'upgrade');
@@ -1697,6 +1698,25 @@ function appendTileControls(container, state, tile) {
                         break;
                 }
                 upgradeCost = Math.floor(assessedValue * 0.8);
+            }
+            if (tile.type === 'workplace') {
+                // Fixed exponential upgrade costs for workplace
+                switch (tile.level) {
+                    case 1:
+                        upgradeCost = 1000;
+                        break;
+                    case 2:
+                        upgradeCost = 2000;
+                        break;
+                    case 3:
+                        upgradeCost = 4000;
+                        break;
+                    case 4:
+                        upgradeCost = 8000;
+                        break;
+                    default:
+                        upgradeCost = Math.floor((tile.value || 0) * 0.8);
+                }
             }
 			upgradeBtn.textContent = `Upgrade (Lv ${tile.level || 0}) - $${upgradeCost}`;
 			upgradeBtn.addEventListener('click', () => {
@@ -1847,11 +1867,29 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
         ownerLabel = `Player ${tile.ownerId.slice(0, 4)}`;
     }
     let dailySpend = '';
+    let employmentStatus = '';
     if (tile.type === 'home' && tile.occupiedBy && Array.isArray(state.citizens)) {
         const cit = state.citizens.find((c) => c.id === tile.occupiedBy);
         if (cit) {
             const spentAmount = cit.dailySpent || 0;
             const allowanceAmount = cit.dailyAllowance || 0;
+            
+            // Check if citizen is employed by looking through all workplaces
+            let isEmployed = false;
+            let employerTile = null;
+            if (state.grid) {
+                for (const row of state.grid) {
+                    for (const gridTile of row) {
+                        if (gridTile.type === 'workplace' && gridTile.employees && gridTile.employees.includes(cit.id)) {
+                            isEmployed = true;
+                            employerTile = gridTile;
+                            break;
+                        }
+                    }
+                    if (isEmployed) break;
+                }
+            }
+            
             if (allowanceAmount === 0 && !cit.homeTileId) {
                 // This shouldn't happen since homeless citizens don't occupy homes, but just in case
                 dailySpend = `<div style="color: #ef4444;"><strong>Status:</strong> Homeless (no income)</div>`;
@@ -1863,7 +1901,16 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
                     boomBonus = `<div><strong>Boom Bonus:</strong> +$10 <span style="color: #94a3b8; font-size: 11px;">(total: $${totalSpendingPower})</span></div>`;
                 }
                 
+                // Show employment status
+                if (isEmployed) {
+                    const employerLocation = employerTile ? ` at ${internalToUserTileId(employerTile.id)}` : '';
+                    employmentStatus = `<div style="color: #10b981;"><strong>Employment:</strong> ✓ Employed${employerLocation}</div>`;
+                } else {
+                    employmentStatus = `<div style="color: #94a3b8;"><strong>Employment:</strong> Unemployed</div>`;
+                }
+                
                 dailySpend = `
+                    ${employmentStatus}
                     <div><strong>Daily Allowance:</strong> $${allowanceAmount}</div>
                     ${boomBonus}
                     <div><strong>Daily Spend:</strong> $${spentAmount} <span style="color: #94a3b8; font-size: 11px;">(rent + shopping)</span></div>
@@ -1960,6 +2007,24 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
         `;
     }
     
+    // Display workplace employment info if this is a workplace
+    let workplaceInfo = '';
+    if (tile.type === 'workplace' && tile.ownerId) {
+        const capacity = tile.capacity || 4;
+        const allowanceCap = tile.allowanceCap || 60;
+        
+        // Get actual employed citizens from the workplace's employees array
+        const employees = tile.employees || [];
+        const employedCount = employees.length;
+        
+        const capacityColor = employedCount >= capacity ? '#10b981' : '#94a3b8';
+        workplaceInfo = `
+            <div><strong>Job Slots:</strong> <span style="color: ${capacityColor};">${employedCount}/${capacity}</span></div>
+            <div><strong>Allowance Cap:</strong> $${allowanceCap}</div>
+            <div><strong>Daily Raise:</strong> +$2</div>
+        `;
+    }
+    
     tooltip.innerHTML = `
         <div><strong>Tile:</strong> ${internalToUserTileId(tile.id)}</div>
         <div><strong>Type:</strong> ${tile.type}</div>
@@ -1968,6 +2033,7 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
         ${heatmapInfo}
         ${tile.type === 'apartment' ? `<div><strong>Occupancy:</strong> ${tile.units || 0} / ${tile.maxUnits || 0}</div>` : ''}
         ${tile.type === 'apartment' ? `<div><strong>Daily Maintenance:</strong> $${15 + ((tile.level || 1) * 20)}</div>` : ''}
+        ${workplaceInfo}
         ${tile.type === 'home' ? `<div><strong>Rent:</strong> $${tile.rent}</div>` : ''}
         ${tile.type === 'home' ? `<div><strong>Occupied By:</strong> ${tile.occupiedBy || 'None'}</div>` : ''}
         ${tile.type === 'apartment' ? `<div><strong>Unit Rents:</strong> ${tile.unitRents ? tile.unitRents.map((rent, i) => `Unit ${i+1}: $${rent}`).join(', ') : 'None'}</div>` : ''}
@@ -2068,6 +2134,7 @@ async function render(state) {
 			showModelLoadingScreen();
 			
 			renderer3D = new MinuteMogul3DRenderer(container);
+            DEBUG.renderer = renderer3D;
 			
 			// Preload all models before rendering
 			await renderer3D.preloadModels((loaded, total) => {
