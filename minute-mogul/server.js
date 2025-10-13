@@ -1123,10 +1123,18 @@ io.on('connection', (socket) => {
 			if (player.cash < buildCost) throw new Error('Insufficient cash to build');
 
 			player.cash -= buildCost;
+			
+			// Preserve the land value (current tile value before building)
+			tile.landValue = tile.value || DEFAULT_VALUES.empty.value;
+			
 			tile.type = buildingType;
 			tile.level = 1;
-			tile.value = DEFAULT_VALUES[buildingType].value;
-			tile.baseValue = DEFAULT_VALUES[buildingType].value; // Set base value properly
+			tile.buildingValue = DEFAULT_VALUES[buildingType].value;
+			tile.baseValue = DEFAULT_VALUES[buildingType].value; // Set base value for building
+			
+			// Total value = land value + building value
+			tile.value = tile.landValue + tile.buildingValue;
+			
 			tile.rent = DEFAULT_VALUES[buildingType].rent;
             if (buildingType === 'store') {
 				tile.markup = 20;
@@ -1284,16 +1292,35 @@ io.on('connection', (socket) => {
 				if (citizen) citizen.homeTileId = null;
 			}
 			
+			// Evict apartment occupants if any
+			if (tile.type === 'apartment' && tile.unitOccupants) {
+				for (const occupantId of tile.unitOccupants) {
+					if (occupantId) {
+						const citizen = (gameState.citizens || []).find((c) => c.id === occupantId);
+						if (citizen) citizen.homeTileId = null;
+					}
+				}
+			}
+			
 			// Demolish building to empty land (free, no money returned)
+			// Preserve the land value - only remove the building
+			const preservedLandValue = tile.landValue || DEFAULT_VALUES.empty.value;
+			
 			tile.type = 'empty';
 			tile.level = 0;
-			tile.value = DEFAULT_VALUES.empty.value;
+			tile.landValue = undefined; // Clear for empty tiles
+			tile.buildingValue = undefined; // Clear building value
+			tile.value = preservedLandValue; // Keep the land value
 			tile.baseValue = DEFAULT_VALUES.empty.value; // Reset base value
 			tile.rent = DEFAULT_VALUES.empty.rent;
 			tile.markup = 0;
 			tile.closed = false;
 			tile.missedRentStreak = 0;
 			tile.occupiedBy = null;
+			tile.units = 0;
+			tile.maxUnits = 0;
+			tile.unitRents = [];
+			tile.unitOccupants = [];
 			
 			gameState.actionLog.unshift({
 				at: Date.now(),
@@ -1369,10 +1396,23 @@ io.on('connection', (socket) => {
 			if (player.cash < upgradeCost) throw new Error('Insufficient cash');
 			player.cash -= upgradeCost;
 			tile.level += 1;
+			
+			// Initialize landValue and buildingValue if not set (for existing tiles)
+			if (tile.landValue === undefined) {
+				tile.landValue = DEFAULT_VALUES.empty.value;
+			}
+			if (tile.buildingValue === undefined) {
+				tile.buildingValue = tile.baseValue || DEFAULT_VALUES[tile.type]?.value || 0;
+			}
+			
 			// Update base value when upgrading (this represents the inherent improvement)
 			tile.baseValue = Math.floor(tile.baseValue * 1.4);
-			// Value will be recalculated by heatmap system with new base value
-			tile.value = Math.floor(tile.baseValue * (tile.heatmapValue || 1.0));
+			
+			// Only upgrade the building value, preserve land value
+			tile.buildingValue = Math.floor(tile.buildingValue * 1.4);
+			
+			// Total value = land value + building value (land value will be updated by heatmap)
+			tile.value = tile.landValue + tile.buildingValue;
 			if (tile.type === 'home' && process.env.INCREASE_HOME_RENT_PERCENTAGE) {
 				tile.rent = Math.floor(tile.rent * (1 + process.env.INCREASE_HOME_RENT_PERCENTAGE / 100));
 			}

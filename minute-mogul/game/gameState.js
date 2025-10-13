@@ -239,7 +239,12 @@ function placeTilesRandomly(grid, gridSize, count, type) {
 		if (tile.type === 'empty') {
 			tile.type = type;
 			tile.ownerId = 'natural';
-			tile.value = DEFAULT_VALUES[type].value;
+			
+			// Initialize land and building values separately
+			tile.landValue = DEFAULT_VALUES.empty.value; // Land starts at base empty value
+			tile.buildingValue = DEFAULT_VALUES[type].value; // Building has its type value
+			tile.value = tile.landValue + tile.buildingValue; // Total value
+			
 			tile.baseValue = DEFAULT_VALUES[type].value; // Set base value properly
 			tile.rent = DEFAULT_VALUES[type].rent;
 			tile.level = 1;
@@ -248,7 +253,7 @@ function placeTilesRandomly(grid, gridSize, count, type) {
 			}
 			// Auto-list city-owned properties for sale at market value
 			tile.isListed = true;
-			tile.askingPrice = DEFAULT_VALUES[type].value;
+			tile.askingPrice = tile.value;
 			placed += 1;
 		}
 	}
@@ -634,25 +639,55 @@ function updateHeatmap(gameStateObj = null) {
 			heatTile.demandScore = tile.heatmapValue;
 			
 			// Update actual tile value (ensure minimum values)
-			const baseValue = tile.baseValue || DEFAULT_VALUES[tile.type]?.value || DEFAULT_VALUES.empty.value;
-			let newValue = Math.round(baseValue * tile.heatmapValue);
+			let newValue;
 			
-			// Enforce minimum values
-			if (tile.type === 'home') {
-				newValue = Math.max(100, newValue);
-			} else if (tile.type === 'store') {
-				newValue = Math.max(300, newValue);
-			} else if (tile.type === 'workplace') {
-				newValue = Math.max(200, newValue);
-			} else if (tile.type === 'empty') {
-				newValue = Math.max(50, newValue); // Ensure empty tiles have reasonable minimum
+			if (tile.type === 'empty') {
+				// Empty tiles: value = baseValue * heatmapValue
+				const baseValue = tile.baseValue || DEFAULT_VALUES.empty.value;
+				newValue = Math.round(baseValue * tile.heatmapValue);
+				newValue = Math.max(50, newValue);
+				tile.value = newValue;
+			} else {
+				// Built tiles: preserve land value + update building value based on market
+				// Initialize landValue if not set (for existing tiles from before this change)
+				if (tile.landValue === undefined) {
+					tile.landValue = DEFAULT_VALUES.empty.value;
+				}
+				
+				// Initialize buildingValue if not set (for existing tiles)
+				if (tile.buildingValue === undefined) {
+					tile.buildingValue = tile.baseValue || DEFAULT_VALUES[tile.type]?.value || 0;
+				}
+				
+				// Update land value based on market conditions
+				const landBaseValue = DEFAULT_VALUES.empty.value;
+				tile.landValue = Math.round(landBaseValue * tile.heatmapValue);
+				tile.landValue = Math.max(50, tile.landValue);
+				
+				// Update building value based on market conditions
+				const buildingBaseValue = tile.baseValue || DEFAULT_VALUES[tile.type]?.value || 0;
+				let buildingValue = Math.round(buildingBaseValue * tile.heatmapValue);
+				
+				// Enforce minimum building values
+				if (tile.type === 'home') {
+					buildingValue = Math.max(100, buildingValue);
+				} else if (tile.type === 'store') {
+					buildingValue = Math.max(300, buildingValue);
+				} else if (tile.type === 'workplace') {
+					buildingValue = Math.max(200, buildingValue);
+				} else if (tile.type === 'apartment') {
+					buildingValue = Math.max(2500, buildingValue);
+				}
+				
+				tile.buildingValue = buildingValue;
+				
+				// Total value = land value + building value
+				tile.value = tile.landValue + tile.buildingValue;
 			}
-			
-			tile.value = newValue;
 			
 			// Update asking price for city-owned properties to match market value
 			if (tile.ownerId === 'natural' && tile.isListed) {
-				tile.askingPrice = newValue;
+				tile.askingPrice = tile.value;
 			}
 		}
 	}

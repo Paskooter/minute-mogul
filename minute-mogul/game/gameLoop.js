@@ -533,7 +533,18 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 				}
 			}
 			const cash = gameState.players[pid].cash || 0;
-			scores.push({ playerId: pid, netWorth: cash + propertyValue, cash, propertyValue, playerName: gameState.players[pid].name });
+			
+			// Include City Hall contributions in net worth
+			const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
+			
+			scores.push({ 
+				playerId: pid, 
+				netWorth: cash + propertyValue + cityHallContributions, 
+				cash, 
+				propertyValue, 
+				cityHallContributions,
+				playerName: gameState.players[pid].name 
+			});
 		}
 		scores.sort((a, b) => b.netWorth - a.netWorth);
 		gameState.leaderboard = scores.slice(0, 20);
@@ -966,7 +977,17 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 							}
 					}
 					const cash = gameState.players[pid].cash || 0;
-					scores.push({ playerId: pid, netWorth: cash + propertyValue, cash, propertyValue });
+					
+					// Include City Hall contributions in net worth
+					const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
+					
+					scores.push({ 
+						playerId: pid, 
+						netWorth: cash + propertyValue + cityHallContributions, 
+						cash, 
+						propertyValue,
+						cityHallContributions
+					});
 			}
 			scores.sort((a, b) => b.netWorth - a.netWorth);
 			gameState.leaderboard = scores.slice(0, 20);
@@ -1334,7 +1355,17 @@ function processDayCycleOld(gameState, roomId = null) {
             }
         }
         const cash = gameState.players[pid].cash || 0;
-        scores.push({ playerId: pid, netWorth: cash + propertyValue, cash, propertyValue });
+        
+        // Include City Hall contributions in net worth
+        const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
+        
+        scores.push({ 
+            playerId: pid, 
+            netWorth: cash + propertyValue + cityHallContributions, 
+            cash, 
+            propertyValue,
+            cityHallContributions
+        });
     }
     scores.sort((a, b) => b.netWorth - a.netWorth);
     gameState.leaderboard = scores.slice(0, 20);

@@ -338,6 +338,9 @@ setInterval(adjustTimeDrift, 30000);
 // Debug System - Only active when server has DEBUG=TRUE
 const DEBUG = {
     enabled: false,
+    gameState() {
+        return currentState;
+    },
     
     // Initialize debug system
     init() {
@@ -487,10 +490,10 @@ function internalToUserTileId(internalId) {
 	if (parts.length !== 2) return internalId;
 	const r = parseInt(parts[0]);
 	const c = parseInt(parts[1]);
-	if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r >= 10 || c < 0 || c >= 10) return internalId;
+	if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r >= 20 || c < 0 || c >= 20) return internalId;
 	
 	const columnLetter = String.fromCharCode(65 + c); // A-J
-	const rowNumber = r + 1; // 1-10
+	const rowNumber = r + 1; // 1-20
 	return columnLetter + rowNumber;
 }
 
@@ -507,7 +510,7 @@ function userToInternalTileId(userFriendlyId) {
 	const c = columnLetter.charCodeAt(0) - 65; // A=0, B=1, etc.
 	const r = rowNumber - 1; // 1=0, 2=1, etc.
 	
-	if (r < 0 || r >= 10 || c < 0 || c >= 10) return userFriendlyId;
+	if (r < 0 || r >= 20 || c < 0 || c >= 20) return userFriendlyId;
 	
 	return `${r}-${c}`;
 }
@@ -615,7 +618,7 @@ function showModelLoadingScreen() {
 	
 	const progressText = document.createElement('div');
 	progressText.id = 'model-loading-progress-text';
-	progressText.textContent = '0 / 15 models';
+	progressText.textContent = '0 / 21 models';
 	progressText.style.cssText = `
 		color: #94a3b8;
 		font-size: 14px;
@@ -774,9 +777,12 @@ function handleGameStateUpdateForTutorial(gameState) {
 
     if (gameState.tutorial && gameState.tutorial.active && gameState.tutorial.playerId === myPlayerId) {
         console.log('Updating tutorial from game state update'); // Debug log
+        tutorialActive = true;
+        tutorialStep = gameState.tutorial.currentStep;
         updateTutorialDisplay(gameState);
         highlightTutorialElements(gameState);
         disableNonTutorialElements(gameState);
+        showTutorial();
     }
 
     // Show tutorial completion message
@@ -791,6 +797,8 @@ function handleGameStateUpdateForTutorial(gameState) {
         showTutorialCompletionMessage(gameState.tutorialCompletionMessage);
         return;
     }
+    // Update current gameState in memory
+    currentState = gameState;
 }
 
 function handleTutorialNext() {
@@ -865,8 +873,16 @@ function highlightTutorialElements(gameState) {
 
     const tutorial = gameState.tutorial;
 
-    // Highlight specific tile if specified
+    // Highlight specific tile if specified (in 3D canvas)
     if (tutorial.highlightedTileId) {
+        console.log(`[Tutorial] Highlighting tile: ${tutorial.highlightedTileId}`);
+        // Use 3D renderer for tile highlighting
+        if (renderer3D) {
+            renderer3D.setTutorialHighlight(tutorial.highlightedTileId, true);
+            console.log(`[Tutorial] 3D renderer highlighted tiles:`, Array.from(renderer3D.tutorialHighlightedTiles));
+        }
+        
+        // Also highlight in DOM for any legacy tile elements (if they exist)
         const tileElement = document.querySelector(`[data-id="${tutorial.highlightedTileId}"]`);
         if (tileElement) {
             tileElement.classList.add('tutorial-highlight');
@@ -903,6 +919,12 @@ function highlightTutorialElements(gameState) {
 }
 
 function clearTutorialHighlights() {
+    // Clear 3D canvas tutorial highlights
+    if (renderer3D) {
+        renderer3D.clearTutorialHighlights();
+    }
+    
+    // Clear DOM element highlights
     highlightedElements.forEach(element => {
         element.classList.remove('tutorial-highlight');
     });
@@ -917,14 +939,40 @@ function disableNonTutorialElements(gameState) {
     const tutorial = gameState.tutorial;
 
     // Disable elements not in the allowed list
-    if (tutorial.pausedActions && tutorial.pausedActions.length > 0) {
+    if (tutorial.highlightedElements && tutorial.highlightedElements.length > 0 && tutorial.highlightedTileId) {
+    // Disable all .buy-button buttons except the highlighted one(s)
+    const buyButtons = document.querySelectorAll('.buy-button');
+    buyButtons.forEach(button => {
+        let isHighlighted = false;
+        // If the button or an ancestor is tutorial-highlighted, it's allowed
+        if (button.closest('.tutorial-highlight')) {
+            isHighlighted = true;
+        }
+
+        if (!isHighlighted) {
+            button.classList.add('tutorial-disabled');
+            button.disabled = true;
+            disabledElements.push(button);
+        }
+    });
+
+    } else if (tutorial.pausedActions && tutorial.pausedActions.length > 0) {
         tutorial.pausedActions.forEach(actionType => {
             switch (actionType) {
                 case 'buy':
                     // Disable buy buttons except for highlighted tiles
-                    const buyButtons = document.querySelectorAll('.buy-button');
+                    const buyButtons = document.querySelectorAll('.buy-button[data-action="buy"]');
+                    console.log(`[Tutorial] Found ${buyButtons.length} buy buttons to check`);
                     buyButtons.forEach(button => {
-                        if (!button.closest('.tutorial-highlight')) {
+                        // Check if tile is tutorial-highlighted
+                        // For 3D canvas, check the tile ID in the renderer
+                        const tileId = button.getAttribute('data-tile-id');
+                        const isHighlighted = button.closest('.tutorial-highlight') ||
+                            (renderer3D && tileId && renderer3D.isTileTutorialHighlighted(tileId));
+                        
+                        console.log(`[Tutorial] Button for tile ${tileId}: highlighted=${isHighlighted}`);
+                        
+                        if (!isHighlighted) {
                             button.classList.add('tutorial-disabled');
                             disabledElements.push(button);
                         }
@@ -933,8 +981,15 @@ function disableNonTutorialElements(gameState) {
                 case 'build':
                     // Disable build buttons except for highlighted tiles
                     const buildButtons = document.querySelectorAll('[data-action="build"]');
+                    console.log(`[Tutorial] Found ${buildButtons.length} build buttons to check`);
                     buildButtons.forEach(button => {
-                        if (!button.closest('.tutorial-highlight')) {
+                        // Check if tile is tutorial-highlighted
+                        // For 3D canvas, check the tile ID in the renderer
+                        const tileId = button.getAttribute('data-tile-id');
+                        const isHighlighted = button.closest('.tutorial-highlight') ||
+                            (renderer3D && tileId && renderer3D.isTileTutorialHighlighted(tileId));
+                        
+                        if (!isHighlighted) {
                             button.classList.add('tutorial-disabled');
                             disabledElements.push(button);
                         }
@@ -943,13 +998,52 @@ function disableNonTutorialElements(gameState) {
                 case 'dedicate':
                     // Disable dedicate buttons except for highlighted tiles
                     const dedicateButtons = document.querySelectorAll('[data-action="dedicate"]');
+                    console.log(`[Tutorial] Found ${dedicateButtons.length} dedicate buttons to check`);
                     dedicateButtons.forEach(button => {
-                        if (!button.closest('.tutorial-highlight')) {
+                        // Check if tile is tutorial-highlighted
+                        // For 3D canvas, check the tile ID in the renderer
+                        const tileId = button.getAttribute('data-tile-id');
+                        const isHighlighted = button.closest('.tutorial-highlight') ||
+                            (renderer3D && tileId && renderer3D.isTileTutorialHighlighted(tileId));
+                        
+                        if (!isHighlighted) {
                             button.classList.add('tutorial-disabled');
                             disabledElements.push(button);
                         }
                     });
                     break;
+            }
+        });
+    }
+    
+    // Disable buttons for tiles with types not in allowedTileTypes
+    if (Array.isArray(tutorial.allowedTileTypes) && tutorial.allowedTileTypes.length > 0) {
+        console.log(`[Tutorial] Checking allowedTileTypes:`, tutorial.allowedTileTypes);
+        
+        // Get all buttons with data-tile-id attribute
+        const allButtons = document.querySelectorAll('button[data-tile-id]');
+        console.log(`[Tutorial] Found ${allButtons.length} buttons with tile IDs to check against allowedTileTypes`);
+        
+        allButtons.forEach(button => {
+            const tileId = button.getAttribute('data-tile-id');
+            if (!tileId) return;
+            
+            // Find the tile in the game state
+            let tile = null;
+            if (gameState.grid) {
+                const [row, col] = tileId.split('-').map(n => parseInt(n));
+                if (gameState.grid[row] && gameState.grid[row][col]) {
+                    tile = gameState.grid[row][col];
+                }
+            }
+            
+            // If tile found and its type is not in allowed list, disable the button
+            if (tile && tile.type && !tutorial.allowedTileTypes.includes(tile.type)) {
+                console.log(`[Tutorial] Disabling button for tile ${tileId} (type: ${tile.type}) - not in allowedTileTypes`);
+                button.classList.add('tutorial-disabled');
+                button.disabled = true;
+                button.title = 'This action is disabled in the tutorial';
+                disabledElements.push(button);
             }
         });
     }
@@ -1097,7 +1191,7 @@ function setInfoPanel(state) {
 		tilesOwnedEl.textContent = tilesOwned.toString();
 	}
 
-	// Calculate and update net worth (cash + property values)
+	// Calculate and update net worth (cash + property values + City Hall contributions)
 	const networthEl = document.getElementById('networth-value');
 	if (networthEl && state.grid) {
 		let propertyValue = 0;
@@ -1109,8 +1203,22 @@ function setInfoPanel(state) {
 				}
 			}
 		}
-		const netWorth = myCash + propertyValue;
+		
+		// Include City Hall contributions in net worth
+		const cityHallContributions = state.cityHall?.contributors?.[myPlayerId]?.totalContributed || 0;
+		
+		const netWorth = myCash + propertyValue + cityHallContributions;
 		networthEl.textContent = `$${netWorth.toLocaleString()}`;
+		
+		// Add tooltip showing breakdown
+		const breakdown = [
+			`Cash: $${myCash.toLocaleString()}`,
+			`Property: $${propertyValue.toLocaleString()}`,
+		];
+		if (cityHallContributions > 0) {
+			breakdown.push(`City Hall: $${cityHallContributions.toLocaleString()}`);
+		}
+		networthEl.setAttribute('title', breakdown.join('\n'));
 	}
 
     // Event banner
@@ -1209,11 +1317,21 @@ function showTileInspector(state, tile) {
 		ownerLabel = `Player ${tile.ownerId.slice(0, 4)}`;
 	}
 	
+	// Show value breakdown for built tiles
+	let valueDisplay = `<div class="property-detail"><strong>Value:</strong> $${tile.value}</div>`;
+	if (tile.type !== 'empty' && tile.landValue !== undefined && tile.buildingValue !== undefined) {
+		valueDisplay = `
+			<div class="property-detail"><strong>Total Value:</strong> $${tile.value}</div>
+			<div class="property-detail" style="margin-left: 12px; font-size: 0.9em;">Land: $${tile.landValue}</div>
+			<div class="property-detail" style="margin-left: 12px; font-size: 0.9em;">Building: $${tile.buildingValue}</div>
+		`;
+	}
+	
 	const content = `
 		<div class="property-detail"><strong>Tile:</strong> ${internalToUserTileId(tile.id)}</div>
 		<div class="property-detail"><strong>Type:</strong> ${tile.type}</div>
 		<div class="property-detail"><strong>Owner:</strong> ${ownerLabel}</div>
-		<div class="property-detail"><strong>Value:</strong> $${tile.value}</div>
+		${valueDisplay}
 		<div class="property-detail"><strong>Level:</strong> ${tile.level || 0}</div>
 		${tile.type === 'home' ? `<div class="property-detail"><strong>Rent:</strong> $${tile.rent}</div>` : ''}
 		${tile.type === 'home' ? `<div class="property-detail"><strong>Occupied By:</strong> ${tile.occupiedBy || 'None'}</div>` : ''}
@@ -1241,6 +1359,7 @@ function appendTileControls(container, state, tile) {
 		const btn = document.createElement('button');
 		btn.className = 'buy-button';
 		btn.setAttribute('data-action', 'buy');
+		btn.setAttribute('data-tile-id', tile.id);
 		btn.textContent = tile.ownerId === 'natural' ? 'Buy from City' : 'Buy';
 		btn.addEventListener('click', () => {
 			socket.emit('buyTile', { tileId: tile.id });
@@ -1256,6 +1375,7 @@ function appendTileControls(container, state, tile) {
 		const buildHome = document.createElement('button');
 		buildHome.className = 'buy-button';
 		buildHome.setAttribute('data-action', 'build');
+		buildHome.setAttribute('data-tile-id', tile.id);
 		buildHome.style.marginLeft = '8px';
 		buildHome.textContent = `Build Home - $${HOME_BUILD_COST}`;
         buildHome.classList.add('build-home-button');
@@ -1268,6 +1388,7 @@ function appendTileControls(container, state, tile) {
 		const buildStore = document.createElement('button');
 		buildStore.className = 'buy-button';
 		buildStore.setAttribute('data-action', 'build');
+		buildStore.setAttribute('data-tile-id', tile.id);
 		buildStore.style.marginLeft = '8px';
 		buildStore.textContent = `Build Store - $${STORE_BUILD_COST}`;
 		buildStore.addEventListener('click', () => {
@@ -1279,6 +1400,7 @@ function appendTileControls(container, state, tile) {
 		const buildWorkplace = document.createElement('button');
 		buildWorkplace.className = 'buy-button';
 		buildWorkplace.setAttribute('data-action', 'build');
+		buildWorkplace.setAttribute('data-tile-id', tile.id);
 		buildWorkplace.style.marginLeft = '8px';
 		buildWorkplace.textContent = 'Build Workplace - $200';
 		buildWorkplace.addEventListener('click', () => {
@@ -1290,6 +1412,7 @@ function appendTileControls(container, state, tile) {
 		const buildApartment = document.createElement('button');
 		buildApartment.className = 'buy-button';
 		buildApartment.setAttribute('data-action', 'build');
+		buildApartment.setAttribute('data-tile-id', tile.id);
 		buildApartment.style.marginLeft = '8px';
 		buildApartment.style.background = 'var(--accent-orange)';
 		buildApartment.textContent = '🏘️ Build Apartment - $2500';
@@ -1310,6 +1433,7 @@ function appendTileControls(container, state, tile) {
 			const dedicateBtn = document.createElement('button');
 			dedicateBtn.className = 'buy-button';
 			dedicateBtn.setAttribute('data-action', 'dedicate');
+			dedicateBtn.setAttribute('data-tile-id', tile.id);
 			dedicateBtn.style.marginLeft = '8px';
 			dedicateBtn.style.background = 'var(--accent-purple)';
 			dedicateBtn.textContent = '🏗️ Dedicate for City Hall';
@@ -1746,11 +1870,21 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
         `;
     }
     
+    // Show value breakdown for built tiles
+    let valueDisplay = `<div><strong>Value:</strong> $${tile.value}</div>`;
+    if (tile.type !== 'empty' && tile.landValue !== undefined && tile.buildingValue !== undefined) {
+        valueDisplay = `
+            <div><strong>Total Value:</strong> $${tile.value}</div>
+            <div style="margin-left: 12px; font-size: 0.9em;">Land: $${tile.landValue}</div>
+            <div style="margin-left: 12px; font-size: 0.9em;">Building: $${tile.buildingValue}</div>
+        `;
+    }
+    
     tooltip.innerHTML = `
         <div><strong>Tile:</strong> ${internalToUserTileId(tile.id)}</div>
         <div><strong>Type:</strong> ${tile.type}</div>
         <div><strong>Owner:</strong> ${ownerLabel}</div>
-        <div><strong>Value:</strong> $${tile.value}</div>
+        ${valueDisplay}
         ${heatmapInfo}
         ${tile.type === 'apartment' ? `<div><strong>Occupancy:</strong> ${tile.units || 0} / ${tile.maxUnits || 0}</div>` : ''}
         ${tile.type === 'apartment' ? `<div><strong>Daily Maintenance:</strong> $${15 + ((tile.level || 1) * 20)}</div>` : ''}
@@ -1805,17 +1939,21 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
         tooltip.style.visibility = 'visible';
     }
 
-    disableNonTutorialElements(state);
-    const allowedTileTypes = state.tutorial.allowedTileTypes;
-    // Disable tooltip buttons for tile types not in allowedTileTypes
-    if (Array.isArray(allowedTileTypes) && tile.type && !allowedTileTypes.includes(tile.type)) {
-        // Disable all buttons inside the tooltip
-        const buttons = tooltip.querySelectorAll('button');
-        buttons.forEach(btn => {
-            btn.disabled = true;
-            btn.classList.add('tutorial-disabled');
-            btn.title = 'This action is disabled in the tutorial';
-        });
+    // Apply tutorial restrictions if tutorial is active
+    if (state.tutorial && state.tutorial.active) {
+        disableNonTutorialElements(state);
+        
+        const allowedTileTypes = state.tutorial.allowedTileTypes;
+        // Disable tooltip buttons for tile types not in allowedTileTypes
+        if (Array.isArray(allowedTileTypes) && tile.type && !allowedTileTypes.includes(tile.type)) {
+            // Disable all buttons inside the tooltip
+            const buttons = tooltip.querySelectorAll('button');
+            buttons.forEach(btn => {
+                btn.disabled = true;
+                btn.classList.add('tutorial-disabled');
+                btn.title = 'This action is disabled in the tutorial';
+            });
+        }
     }
 
     tooltip.setAttribute('aria-hidden', 'false');
@@ -4031,9 +4169,21 @@ const gameStateUpdate = (state) => {
             nameSpan.style.color = playerColor;
             nameSpan.style.fontWeight = '600';
             
-            // Create net worth span
+            // Create net worth span with breakdown tooltip
             const netWorthSpan = document.createElement('span');
-            netWorthSpan.textContent = `$${row.netWorth}`;
+            netWorthSpan.textContent = `$${row.netWorth.toLocaleString()}`;
+            
+            // Add tooltip showing breakdown if available
+            const breakdown = [];
+            if (row.cash !== undefined) breakdown.push(`Cash: $${row.cash.toLocaleString()}`);
+            if (row.propertyValue !== undefined) breakdown.push(`Property: $${row.propertyValue.toLocaleString()}`);
+            if (row.cityHallContributions && row.cityHallContributions > 0) {
+                breakdown.push(`City Hall: $${row.cityHallContributions.toLocaleString()}`);
+            }
+            if (breakdown.length > 0) {
+                netWorthSpan.setAttribute('title', breakdown.join('\n'));
+                netWorthSpan.style.cursor = 'help';
+            }
             
             div.appendChild(nameSpan);
             div.appendChild(netWorthSpan);

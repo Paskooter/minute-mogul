@@ -58,6 +58,10 @@ class MinuteMogul3DRenderer {
         this.hotspotEffects = []; // Array of hotspot effect objects
         this.hotspotOverlays = new Map(); // Maps tile key to overlay mesh
         
+        // Tutorial highlighting system
+        this.tutorialHighlightedTiles = new Set(); // Set of tile IDs that are tutorial-highlighted
+        this.tutorialHighlightedMeshes = new Map(); // Maps tile ID to mesh for tutorial highlights
+        
         // Model loading
         this.gltfLoader = new GLTFLoader();
         this.modelCache = new Map(); // Cache loaded models
@@ -94,7 +98,15 @@ class MinuteMogul3DRenderer {
             '/models/store_2.glb',
             '/models/store_3.glb',
             '/models/store_4.glb',
-            '/models/store_5.glb'
+            '/models/store_5.glb',
+            // Workplace models (only level 1 for now)
+            '/models/workplace_1.glb',
+            // Apartment models
+            '/models/apartment_1.glb',
+            '/models/apartment_2.glb',
+            '/models/apartment_3.glb',
+            '/models/apartment_4.glb',
+            '/models/apartment_5.glb'
         ];
         
         const totalModels = modelPaths.length;
@@ -517,11 +529,11 @@ class MinuteMogul3DRenderer {
             building.position.y = baseHeight;
             group.add(building);
         } else if (type === 'workplace') {
-            const building = this.createWorkplaceBuilding(level);
+            const building = await this.createWorkplaceBuilding(level);
             building.position.y = baseHeight;
             group.add(building);
         } else if (type === 'apartment') {
-            const building = this.createApartmentBuilding(level);
+            const building = await this.createApartmentBuilding(level);
             building.position.y = baseHeight;
             group.add(building);
         } else if (type.startsWith('city_hall')) {
@@ -889,56 +901,163 @@ class MinuteMogul3DRenderer {
     }
     
     /**
-     * Create a workplace building
+     * Create a workplace building by loading the model (always level 1 for now)
      */
-    createWorkplaceBuilding(level) {
-        const height = 0.5 + (level * 0.2);
-        const size = 0.45 + (level * 0.05);
+    async createWorkplaceBuilding(level) {
+        // For now, always use level 1 workplace model since workplaces don't upgrade yet
+        const modelPath = `/models/workplace_1.glb`;
         
-        const geometry = new THREE.BoxGeometry(size, height, size);
-        const material = new THREE.MeshStandardMaterial({
-            color: this.getLevelColor('workplace', level),
-            roughness: 0.4,
-            metalness: 0.5
-        });
+        const group = new THREE.Group();
         
-        const building = new THREE.Mesh(geometry, material);
-        building.position.y = height / 2;
-        
-        // Add antenna for higher levels
-        if (level >= 3) {
-            const antennaGeometry = new THREE.CylinderGeometry(0.02, 0.02, 0.3, 8);
-            const antennaMaterial = new THREE.MeshStandardMaterial({
-                color: 0x888888,
-                metalness: 0.8
+        try {
+            const model = await this.loadModel(modelPath);
+            
+            // Calculate bounding box to determine model size
+            const box = new THREE.Box3().setFromObject(model);
+            const size = new THREE.Vector3();
+            box.getSize(size);
+            
+            // Target size - fit within tile
+            const targetSize = 0.6;
+            
+            // Calculate scale factor based on the largest horizontal dimension
+            const maxDimension = Math.max(size.x, size.z);
+            const scaleFactor = maxDimension > 0 ? targetSize / maxDimension : 1;
+            
+            // Apply uniform scale
+            model.scale.set(scaleFactor, scaleFactor, scaleFactor);
+            
+            // Update matrices to ensure transforms are applied
+            model.updateMatrixWorld(true);
+            
+            // Recalculate bounding box after scaling
+            const scaledBox = new THREE.Box3().setFromObject(model);
+            
+            // Get the center point and min Y
+            const center = new THREE.Vector3();
+            scaledBox.getCenter(center);
+            const minY = scaledBox.min.y;
+            
+            // Position the model so it's centered and bottom is at y=0
+            model.position.x = -center.x;
+            model.position.z = -center.z;
+            model.position.y = -minY;
+            
+            // Ensure model has proper materials and shadows
+            model.traverse((child) => {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                }
             });
-            const antenna = new THREE.Mesh(antennaGeometry, antennaMaterial);
-            antenna.position.y = height + 0.15;
-            building.add(antenna);
+            
+            group.add(model);
+            
+            //console.log(`Workplace: size=${Math.max(scaledSize.x, scaledSize.z).toFixed(3)}, scale=${scaleFactor.toFixed(3)}`);
+            
+        } catch (error) {
+            console.error(`Failed to load workplace model, using fallback geometry`);
+            
+            // Fallback to simple geometry
+            const fallbackSize = 0.45 + (level * 0.05);
+            const fallbackHeight = 0.5 + (level * 0.2);
+            
+            const geometry = new THREE.BoxGeometry(fallbackSize, fallbackHeight, fallbackSize);
+            const material = new THREE.MeshStandardMaterial({
+                color: this.getLevelColor('workplace', level),
+                roughness: 0.4,
+                metalness: 0.5
+            });
+            
+            const building = new THREE.Mesh(geometry, material);
+            building.position.y = fallbackHeight / 2;
+            building.castShadow = true;
+            building.receiveShadow = true;
+            group.add(building);
         }
         
-        return building;
+        return group;
     }
     
     /**
-     * Create an apartment building
+     * Create an apartment building by loading the appropriate level model
      */
-    createApartmentBuilding(level) {
-        const height = 0.8 + (level * 0.25);
-        const width = 0.6;
-        const depth = 0.5;
+    async createApartmentBuilding(level) {
+        // Clamp level to 1-5 range for model selection
+        const modelLevel = Math.max(1, Math.min(5, level));
+        const modelPath = `/models/apartment_${modelLevel}.glb`;
         
-        const geometry = new THREE.BoxGeometry(width, height, depth);
-        const material = new THREE.MeshStandardMaterial({
-            color: this.getLevelColor('apartment', level),
-            roughness: 0.5,
-            metalness: 0.4
-        });
+        const group = new THREE.Group();
         
-        const building = new THREE.Mesh(geometry, material);
-        building.position.y = height / 2;
+        try {
+            const model = await this.loadModel(modelPath);
+            
+            // Calculate bounding box to determine model size
+            const box = new THREE.Box3().setFromObject(model);
+            const size = new THREE.Vector3();
+            box.getSize(size);
+            
+            // Target size - apartments are taller, fit within tile
+            const targetSize = 0.6 * (1 + (modelLevel - 1) * 0.08); // 0.6 for level 1, up to ~0.79 for level 5
+            
+            // Calculate scale factor based on the largest horizontal dimension
+            const maxDimension = Math.max(size.x, size.z);
+            const scaleFactor = maxDimension > 0 ? targetSize / maxDimension : 1;
+            
+            // Apply uniform scale
+            model.scale.set(scaleFactor, scaleFactor, scaleFactor);
+            
+            // Update matrices to ensure transforms are applied
+            model.updateMatrixWorld(true);
+            
+            // Recalculate bounding box after scaling
+            const scaledBox = new THREE.Box3().setFromObject(model);
+            
+            // Get the center point and min Y
+            const center = new THREE.Vector3();
+            scaledBox.getCenter(center);
+            const minY = scaledBox.min.y;
+            
+            // Position the model so it's centered and bottom is at y=0
+            model.position.x = -center.x;
+            model.position.z = -center.z;
+            model.position.y = -minY;
+            
+            // Ensure model has proper materials and shadows
+            model.traverse((child) => {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                }
+            });
+            
+            group.add(model);
+            
+            //console.log(`Apartment Level ${modelLevel}: scale=${scaleFactor.toFixed(3)}`);
+            
+        } catch (error) {
+            console.error(`Failed to load apartment model for level ${modelLevel}, using fallback geometry`);
+            
+            // Fallback to simple geometry
+            const fallbackHeight = 0.8 + (level * 0.25);
+            const fallbackWidth = 0.6;
+            const fallbackDepth = 0.5;
+            
+            const geometry = new THREE.BoxGeometry(fallbackWidth, fallbackHeight, fallbackDepth);
+            const material = new THREE.MeshStandardMaterial({
+                color: this.getLevelColor('apartment', level),
+                roughness: 0.5,
+                metalness: 0.4
+            });
+            
+            const building = new THREE.Mesh(geometry, material);
+            building.position.y = fallbackHeight / 2;
+            building.castShadow = true;
+            building.receiveShadow = true;
+            group.add(building);
+        }
         
-        return building;
+        return group;
     }
     
     /**
@@ -2014,6 +2133,96 @@ class MinuteMogul3DRenderer {
     }
     
     /**
+     * Set tutorial highlight on a tile (yellow/orange highlight for tutorials)
+     */
+    setTutorialHighlight(tileId, highlighted) {
+        const mesh = this.tileMap.get(tileId);
+        if (!mesh) return;
+        
+        if (highlighted) {
+            this.tutorialHighlightedTiles.add(tileId);
+            this.tutorialHighlightedMeshes.set(tileId, mesh);
+            
+            // Apply tutorial highlight
+            mesh.traverse((child) => {
+                if (child.isMesh && child.material) {
+                    // Store original if not already stored
+                    if (!child.userData.originalEmissiveTutorial) {
+                        child.userData.originalEmissiveTutorial = child.material.emissive ? child.material.emissive.clone() : new THREE.Color(0x000000);
+                        child.userData.originalEmissiveIntensityTutorial = child.material.emissiveIntensity || 0;
+                        child.userData.isTutorialHighlighted = true;
+                    }
+                    
+                    // Apply yellow/orange tutorial highlight
+                    child.material.emissive = new THREE.Color(0xfbbf24); // Amber yellow
+                    child.material.emissiveIntensity = 0.6; // Strong highlight
+                }
+            });
+        } else {
+            this.tutorialHighlightedTiles.delete(tileId);
+            this.tutorialHighlightedMeshes.delete(tileId);
+            
+            // Remove tutorial highlight
+            mesh.traverse((child) => {
+                if (child.isMesh && child.material && child.userData.isTutorialHighlighted) {
+                    // Check if current emissive is the tutorial highlight color
+                    const currentEmissive = child.material.emissive.getHexString();
+                    const tutorialColor = new THREE.Color(0xfbbf24).getHexString();
+                    
+                    if (currentEmissive === tutorialColor) {
+                        // Restore original
+                        if (child.userData.originalEmissiveTutorial) {
+                            child.material.emissive.copy(child.userData.originalEmissiveTutorial);
+                            child.material.emissiveIntensity = child.userData.originalEmissiveIntensityTutorial;
+                        }
+                        
+                        // Clear stored values
+                        delete child.userData.originalEmissiveTutorial;
+                        delete child.userData.originalEmissiveIntensityTutorial;
+                        delete child.userData.isTutorialHighlighted;
+                    }
+                }
+            });
+        }
+    }
+    
+    /**
+     * Clear all tutorial highlights
+     */
+    clearTutorialHighlights() {
+        // Remove highlights from all tutorial-highlighted tiles
+        this.tutorialHighlightedTiles.forEach(tileId => {
+            this.setTutorialHighlight(tileId, false);
+        });
+        
+        this.tutorialHighlightedTiles.clear();
+        this.tutorialHighlightedMeshes.clear();
+    }
+    
+    /**
+     * Check if a tile is tutorial-highlighted
+     */
+    isTileTutorialHighlighted(tileId) {
+        return this.tutorialHighlightedTiles.has(tileId);
+    }
+    
+    /**
+     * Maintain tutorial highlights after grid updates
+     */
+    maintainTutorialHighlights() {
+        // Re-apply tutorial highlights if tiles were refreshed
+        const tilesToReapply = Array.from(this.tutorialHighlightedTiles);
+        tilesToReapply.forEach(tileId => {
+            const mesh = this.tileMap.get(tileId);
+            if (mesh && !this.tutorialHighlightedMeshes.has(tileId)) {
+                // Mesh was recreated, need to re-apply highlight
+                this.setTutorialHighlight(tileId, false); // Clear old reference
+                this.setTutorialHighlight(tileId, true); // Re-apply with new mesh
+            }
+        });
+    }
+    
+    /**
      * Window resize handler
      */
     onWindowResize() {
@@ -2046,6 +2255,9 @@ class MinuteMogul3DRenderer {
 
         // Maintain sticky tile highlighting
         this.maintainStickyHighlighting();
+
+        // Maintain tutorial tile highlighting
+        this.maintainTutorialHighlights();
 
         // Update hotspot particle effects
         this.animateHotspotEffects();
