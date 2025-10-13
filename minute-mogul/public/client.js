@@ -1463,66 +1463,146 @@ function appendTileControls(container, state, tile) {
 	// Owner controls
 	if (tile.ownerId === myPlayerId) {
 		if (tile.type === 'home') {
-			const rentInput = document.createElement('input');
-			rentInput.type = 'number';
-			rentInput.min = '10';
-			rentInput.value = String(tile.rent ?? 10);
-			rentInput.style.marginLeft = '8px';
-			// Auto-select all text when clicked
-			rentInput.addEventListener('click', () => {
-				rentInput.select();
+			// Get citizen occupying this home for allowance check
+			let citizenAllowance = null;
+			if (tile.occupiedBy && Array.isArray(state.citizens)) {
+				const citizen = state.citizens.find((c) => c.id === tile.occupiedBy);
+				if (citizen) {
+					citizenAllowance = citizen.dailyAllowance || 0;
+				}
+			}
+
+			const rentWrapper = document.createElement('div');
+			rentWrapper.style.marginLeft = '8px';
+
+			const rentContainer = document.createElement('div');
+			rentContainer.style.display = 'flex';
+			rentContainer.style.alignItems = 'center';
+			rentContainer.style.gap = '8px';
+
+			const rentSlider = document.createElement('input');
+			rentSlider.type = 'range';
+			rentSlider.min = '10';
+			rentSlider.max = '75';
+			rentSlider.step = '1';
+			rentSlider.value = String(tile.rent ?? 10);
+			rentSlider.style.flex = '1';
+			rentSlider.style.minWidth = '100px';
+
+			const rentValue = document.createElement('span');
+			rentValue.textContent = `$${tile.rent ?? 10}`;
+			rentValue.style.minWidth = '50px';
+			rentValue.style.fontSize = '0.85em';
+			rentValue.style.fontWeight = '600';
+
+			const rentWarning = document.createElement('div');
+			rentWarning.style.fontSize = '0.7em';
+			rentWarning.style.color = '#f59e0b';
+			rentWarning.style.marginTop = '4px';
+			rentWarning.style.fontStyle = 'italic';
+			rentWarning.textContent = '⚠️ High rent may cause tenant to leave for cheaper housing';
+			
+			// Show warning if citizen exists and rent is too high
+			if (citizenAllowance !== null) {
+				rentWarning.style.display = (citizenAllowance > 20 && (tile.rent ?? 10) > (citizenAllowance - 11)) ? 'block' : 'none';
+                if ((tile.rent ?? 10) > citizenAllowance - 1) rentWarning.textContent = '⚠️ Rent is too high, tenant will be evicted.';
+			} else {
+                rentWarning.textContent = '⚠️ No tenants will be able to move in - they can only afford up to a $19 rent.';
+				rentWarning.style.display = (tile.rent ?? 10) > 19 ? 'block' : 'none';
+			}
+
+			// Update display while sliding
+			rentSlider.addEventListener('input', () => {
+				const value = Number(rentSlider.value);
+				rentValue.textContent = `$${value}`;
+				
+				// Update warning visibility based on citizen's allowance
+				if (citizenAllowance !== null) {
+					rentWarning.style.display = value > (citizenAllowance - 11) ? 'block' : 'none';
+				}
 			});
-			// Track when input is being actively edited
-			rentInput.addEventListener('focus', () => {
+
+			// Track when slider is being actively used
+			rentSlider.addEventListener('mousedown', () => {
 				tooltipInputsActive = true;
 			});
-			rentInput.addEventListener('blur', () => {
+			rentSlider.addEventListener('touchstart', () => {
+				tooltipInputsActive = true;
+			});
+
+			// Update rent when interaction ends
+			rentSlider.addEventListener('change', () => {
+				const val = Number(rentSlider.value);
+				socket.emit('setHomeRent', { tileId: tile.id, rent: val });
 				tooltipInputsActive = false;
 			});
-			const rentBtn = document.createElement('button');
-			rentBtn.className = 'buy-button';
-			rentBtn.setAttribute('data-action', 'set-rent');
-			rentBtn.style.marginLeft = '6px';
-			rentBtn.textContent = 'Set Rent';
-			rentBtn.addEventListener('click', () => {
-				const val = Number(rentInput.value);
-				socket.emit('setHomeRent', { tileId: tile.id, rent: val });
-			});
-			addButtonSounds(rentBtn, 'click', 3);
-			container.appendChild(rentInput);
-			container.appendChild(rentBtn);
+
+			rentContainer.appendChild(rentSlider);
+			rentContainer.appendChild(rentValue);
+			rentWrapper.appendChild(rentContainer);
+			rentWrapper.appendChild(rentWarning);
+			container.appendChild(rentWrapper);
 		}
 
 		if (tile.type === 'store') {
-			const markupInput = document.createElement('input');
-			markupInput.type = 'number';
-			markupInput.min = '0';
-			markupInput.max = '100';
-			markupInput.value = String(tile.markup ?? 0);
-			markupInput.style.marginLeft = '8px';
-			// Auto-select all text when clicked
-			markupInput.addEventListener('click', () => {
-				markupInput.select();
+			const markupWrapper = document.createElement('div');
+			markupWrapper.style.marginLeft = '8px';
+
+			const markupContainer = document.createElement('div');
+			markupContainer.style.display = 'flex';
+			markupContainer.style.alignItems = 'center';
+			markupContainer.style.gap = '8px';
+
+			const markupSlider = document.createElement('input');
+			markupSlider.type = 'range';
+			markupSlider.min = '5';
+			markupSlider.max = '100';
+			markupSlider.step = '5';
+			markupSlider.value = String(tile.markup ?? 5);
+			markupSlider.style.flex = '1';
+			markupSlider.style.minWidth = '100px';
+
+			const markupValue = document.createElement('span');
+			markupValue.textContent = `${tile.markup ?? 5}%`;
+			markupValue.style.minWidth = '50px';
+			markupValue.style.fontSize = '0.85em';
+			markupValue.style.fontWeight = '600';
+
+			const markupWarning = document.createElement('div');
+			markupWarning.style.fontSize = '0.7em';
+			markupWarning.style.color = '#f59e0b';
+			markupWarning.style.marginTop = '4px';
+			markupWarning.style.fontStyle = 'italic';
+			markupWarning.textContent = '⚠️ High markup may drive customers to competing stores';
+			markupWarning.style.display = (tile.markup ?? 5) > 20 ? 'block' : 'none';
+
+			// Update display while sliding
+			markupSlider.addEventListener('input', () => {
+				const value = Number(markupSlider.value);
+				markupValue.textContent = `${value}%`;
+				markupWarning.style.display = value > 20 ? 'block' : 'none';
 			});
-			// Track when input is being actively edited
-			markupInput.addEventListener('focus', () => {
+
+			// Track when slider is being actively used
+			markupSlider.addEventListener('mousedown', () => {
 				tooltipInputsActive = true;
 			});
-			markupInput.addEventListener('blur', () => {
+			markupSlider.addEventListener('touchstart', () => {
+				tooltipInputsActive = true;
+			});
+
+			// Update markup when interaction ends
+			markupSlider.addEventListener('change', () => {
+				const val = Number(markupSlider.value);
+				socket.emit('setStoreMarkup', { tileId: tile.id, markup: val });
 				tooltipInputsActive = false;
 			});
-			const markupBtn = document.createElement('button');
-			markupBtn.className = 'buy-button';
-			markupBtn.setAttribute('data-action', 'set-markup');
-			markupBtn.style.marginLeft = '6px';
-			markupBtn.textContent = 'Set Markup';
-			markupBtn.addEventListener('click', () => {
-				const val = Number(markupInput.value);
-				socket.emit('setStoreMarkup', { tileId: tile.id, markup: val });
-			});
-			addButtonSounds(markupBtn, 'click', 4);
-			container.appendChild(markupInput);
-			container.appendChild(markupBtn);
+
+			markupContainer.appendChild(markupSlider);
+			markupContainer.appendChild(markupValue);
+			markupWrapper.appendChild(markupContainer);
+			markupWrapper.appendChild(markupWarning);
+			container.appendChild(markupWrapper);
 		}
 
 		if (tile.type === 'apartment') {

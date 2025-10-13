@@ -1241,6 +1241,90 @@ body {
 	box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
+/* Range slider in tooltip */
+#tile-tooltip input[type="range"] {
+	-webkit-appearance: none;
+	appearance: none;
+	background: transparent;
+	cursor: pointer;
+	margin: 2px;
+}
+
+/* Slider track */
+#tile-tooltip input[type="range"]::-webkit-slider-track {
+	background: var(--secondary-bg);
+	height: 6px;
+	border-radius: 3px;
+	border: 1px solid var(--surface-bg);
+}
+
+#tile-tooltip input[type="range"]::-moz-range-track {
+	background: var(--secondary-bg);
+	height: 6px;
+	border-radius: 3px;
+	border: 1px solid var(--surface-bg);
+}
+
+/* Slider thumb */
+#tile-tooltip input[type="range"]::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	margin-top: -5px;
+	background: var(--accent-blue);
+	height: 16px;
+	width: 16px;
+	border-radius: 50%;
+	border: 2px solid white;
+	box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+	transition: all var(--transition-fast);
+}
+
+#tile-tooltip input[type="range"]::-moz-range-thumb {
+	background: var(--accent-blue);
+	height: 16px;
+	width: 16px;
+	border-radius: 50%;
+	border: 2px solid white;
+	box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+	transition: all var(--transition-fast);
+	cursor: pointer;
+}
+
+/* Slider thumb hover state */
+#tile-tooltip input[type="range"]::-webkit-slider-thumb:hover {
+	background: #2563eb;
+	transform: scale(1.1);
+}
+
+#tile-tooltip input[type="range"]::-moz-range-thumb:hover {
+	background: #2563eb;
+	transform: scale(1.1);
+}
+
+/* Slider thumb active state */
+#tile-tooltip input[type="range"]:active::-webkit-slider-thumb {
+	background: #1d4ed8;
+	transform: scale(1.15);
+}
+
+#tile-tooltip input[type="range"]:active::-moz-range-thumb {
+	background: #1d4ed8;
+	transform: scale(1.15);
+}
+
+/* Focus state */
+#tile-tooltip input[type="range"]:focus {
+	outline: none;
+}
+
+#tile-tooltip input[type="range"]:focus::-webkit-slider-thumb {
+	box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3), 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+#tile-tooltip input[type="range"]:focus::-moz-range-thumb {
+	box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3), 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
 #tile-tooltip input[type="number"]:focus,
 #tile-tooltip input[type="text"]:focus {
 	outline: none;
