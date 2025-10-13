@@ -3860,6 +3860,20 @@ function setupCityHallControls() {
         }
     });
 
+    // Enter key support for contribution form
+    document.getElementById('contribution-amount').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const amount = parseInt(document.getElementById('contribution-amount').value);
+            if (amount && amount > 0) {
+                contributeToCityHall(amount);
+                document.getElementById('contribution-amount').value = '';
+            } else {
+                Toast.show('Please enter a valid contribution amount', 'error');
+            }
+        }
+    });
+
     // Close modals when clicking outside
     document.getElementById('city-hall-modal').addEventListener('click', (e) => {
         if (e.target.id === 'city-hall-modal') {

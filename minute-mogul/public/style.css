@@ -860,6 +860,55 @@ body {
 	background: #2563eb;
 }
 
+/* Buy Button - Enhanced styling for contribution and marketplace actions */
+.buy-button {
+	background: linear-gradient(135deg, var(--accent-green), #059669);
+	color: white;
+	border: none;
+	border-radius: var(--radius-md);
+	padding: 10px 20px;
+	font-size: 0.9rem;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all var(--transition-fast);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	text-decoration: none;
+	white-space: nowrap;
+	box-shadow: var(--shadow-md);
+	position: relative;
+	overflow: hidden;
+	min-width: 120px;
+}
+
+.buy-button::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: -100%;
+	width: 100%;
+	height: 100%;
+	background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+	transition: left 0.5s;
+}
+
+.buy-button:hover {
+	background: linear-gradient(135deg, #059669, #047857);
+	transform: translateY(-2px);
+	box-shadow: 0 6px 16px rgba(16, 185, 129, 0.3);
+}
+
+.buy-button:hover::before {
+	left: 100%;
+}
+
+.buy-button:active {
+	transform: translateY(-1px);
+	box-shadow: var(--shadow-md);
+}
+
 .btn-accent {
 	background: var(--accent-purple);
 	color: white;
