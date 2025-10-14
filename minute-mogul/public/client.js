@@ -876,11 +876,11 @@ function highlightTutorialElements(gameState) {
 
     // Highlight specific tile if specified (in 3D canvas)
     if (tutorial.highlightedTileId) {
-        console.log(`[Tutorial] Highlighting tile: ${tutorial.highlightedTileId}`);
+        //console.log(`[Tutorial] Highlighting tile: ${tutorial.highlightedTileId}`);
         // Use 3D renderer for tile highlighting
         if (renderer3D) {
             renderer3D.setTutorialHighlight(tutorial.highlightedTileId, true);
-            console.log(`[Tutorial] 3D renderer highlighted tiles:`, Array.from(renderer3D.tutorialHighlightedTiles));
+            //console.log(`[Tutorial] 3D renderer highlighted tiles:`, Array.from(renderer3D.tutorialHighlightedTiles));
         }
         
         // Also highlight in DOM for any legacy tile elements (if they exist)
@@ -963,7 +963,7 @@ function disableNonTutorialElements(gameState) {
                 case 'buy':
                     // Disable buy buttons except for highlighted tiles
                     const buyButtons = document.querySelectorAll('.buy-button[data-action="buy"]');
-                    console.log(`[Tutorial] Found ${buyButtons.length} buy buttons to check`);
+                    //console.log(`[Tutorial] Found ${buyButtons.length} buy buttons to check`);
                     buyButtons.forEach(button => {
                         // Check if tile is tutorial-highlighted
                         // For 3D canvas, check the tile ID in the renderer
@@ -971,7 +971,7 @@ function disableNonTutorialElements(gameState) {
                         const isHighlighted = button.closest('.tutorial-highlight') ||
                             (renderer3D && tileId && renderer3D.isTileTutorialHighlighted(tileId));
                         
-                        console.log(`[Tutorial] Button for tile ${tileId}: highlighted=${isHighlighted}`);
+                        //console.log(`[Tutorial] Button for tile ${tileId}: highlighted=${isHighlighted}`);
                         
                         if (!isHighlighted) {
                             button.classList.add('tutorial-disabled');
@@ -982,7 +982,7 @@ function disableNonTutorialElements(gameState) {
                 case 'build':
                     // Disable build buttons except for highlighted tiles
                     const buildButtons = document.querySelectorAll('[data-action="build"]');
-                    console.log(`[Tutorial] Found ${buildButtons.length} build buttons to check`);
+                    //console.log(`[Tutorial] Found ${buildButtons.length} build buttons to check`);
                     buildButtons.forEach(button => {
                         // Check if tile is tutorial-highlighted
                         // For 3D canvas, check the tile ID in the renderer
@@ -999,7 +999,7 @@ function disableNonTutorialElements(gameState) {
                 case 'dedicate':
                     // Disable dedicate buttons except for highlighted tiles
                     const dedicateButtons = document.querySelectorAll('[data-action="dedicate"]');
-                    console.log(`[Tutorial] Found ${dedicateButtons.length} dedicate buttons to check`);
+                    //console.log(`[Tutorial] Found ${dedicateButtons.length} dedicate buttons to check`);
                     dedicateButtons.forEach(button => {
                         // Check if tile is tutorial-highlighted
                         // For 3D canvas, check the tile ID in the renderer
@@ -1019,11 +1019,11 @@ function disableNonTutorialElements(gameState) {
     
     // Disable buttons for tiles with types not in allowedTileTypes
     if (Array.isArray(tutorial.allowedTileTypes) && tutorial.allowedTileTypes.length > 0) {
-        console.log(`[Tutorial] Checking allowedTileTypes:`, tutorial.allowedTileTypes);
+        //console.log(`[Tutorial] Checking allowedTileTypes:`, tutorial.allowedTileTypes);
         
         // Get all buttons with data-tile-id attribute
         const allButtons = document.querySelectorAll('button[data-tile-id]');
-        console.log(`[Tutorial] Found ${allButtons.length} buttons with tile IDs to check against allowedTileTypes`);
+        //console.log(`[Tutorial] Found ${allButtons.length} buttons with tile IDs to check against allowedTileTypes`);
         
         allButtons.forEach(button => {
             const tileId = button.getAttribute('data-tile-id');
@@ -1040,7 +1040,7 @@ function disableNonTutorialElements(gameState) {
             
             // If tile found and its type is not in allowed list, disable the button
             if (tile && tile.type && !tutorial.allowedTileTypes.includes(tile.type)) {
-                console.log(`[Tutorial] Disabling button for tile ${tileId} (type: ${tile.type}) - not in allowedTileTypes`);
+                //console.log(`[Tutorial] Disabling button for tile ${tileId} (type: ${tile.type}) - not in allowedTileTypes`);
                 button.classList.add('tutorial-disabled');
                 button.disabled = true;
                 button.title = 'This action is disabled in the tutorial';
@@ -1192,7 +1192,7 @@ function setInfoPanel(state) {
 		tilesOwnedEl.textContent = tilesOwned.toString();
 	}
 
-	// Calculate and update net worth (cash + property values + City Hall contributions)
+	// Calculate and update net worth (cash + property values + City Hall contributions - debt)
 	const networthEl = document.getElementById('networth-value');
 	if (networthEl && state.grid) {
 		let propertyValue = 0;
@@ -1208,7 +1208,10 @@ function setInfoPanel(state) {
 		// Include City Hall contributions in net worth
 		const cityHallContributions = state.cityHall?.contributors?.[myPlayerId]?.totalContributed || 0;
 		
-		const netWorth = myCash + propertyValue + cityHallContributions;
+		// Subtract debt as liability
+		const debt = me.debt || 0;
+		
+		const netWorth = myCash + propertyValue + cityHallContributions - debt;
 		networthEl.textContent = `$${netWorth.toLocaleString()}`;
 		
 		// Add tooltip showing breakdown
@@ -1219,8 +1222,14 @@ function setInfoPanel(state) {
 		if (cityHallContributions > 0) {
 			breakdown.push(`City Hall: $${cityHallContributions.toLocaleString()}`);
 		}
+		if (debt > 0) {
+			breakdown.push(`Debt: -$${debt.toLocaleString()}`);
+		}
 		networthEl.setAttribute('title', breakdown.join('\n'));
 	}
+	
+	// Update debt display if present
+	updateDebtDisplay(state);
 
     // Event banner
     const banner = document.getElementById('event-banner');
@@ -3776,6 +3785,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMarketplaceControls();
     setupListPropertyControls();
     setupCityHallControls();
+    setupBankControls();
 
     // Add touch support for mobile devices
     setupTouchSupport();
@@ -4204,8 +4214,8 @@ const gameStateUpdate = (state) => {
     const panel = document.getElementById('earnings-panel');
     if (panel && state.dailyEarnings) {
         const me = myPlayerId && state.players[myPlayerId] ? state.players[myPlayerId] : null;
-        const e = me ? (state.dailyEarnings[me.id] || { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0, total: 0 }) : { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0, total: 0 };
-        const total = (e.rent || 0) + (e.storeProfit || 0) - (e.storeCosts || 0) - (e.homeCosts || 0);
+        const e = me ? (state.dailyEarnings[me.id] || { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0, loanInterest: 0, total: 0 }) : { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0, loanInterest: 0, total: 0 };
+        const total = (e.rent || 0) + (e.storeProfit || 0) - (e.storeCosts || 0) - (e.homeCosts || 0) - (e.loanInterest || 0);
         
         const totalEl = panel.querySelector('.earnings-total');
         if (totalEl) {
@@ -4223,6 +4233,21 @@ const gameStateUpdate = (state) => {
         	if (profitValue) profitValue.textContent = `$${e.storeProfit || 0}`;
         	if (storeCostsValue) storeCostsValue.textContent = `$${e.storeCosts || 0}`;
         	if (homeCostsValue) homeCostsValue.textContent = `$${e.homeCosts || 0}`;
+        }
+        
+        // Show/hide and update loan interest row
+        const loanInterestRow = document.getElementById('loan-interest-row');
+        if (loanInterestRow) {
+        	const loanInterest = e.loanInterest || 0;
+        	if (loanInterest > 0) {
+        		loanInterestRow.style.display = 'flex';
+        		const loanInterestValue = loanInterestRow.querySelector('.earn-value');
+        		if (loanInterestValue) {
+        			loanInterestValue.textContent = `$${loanInterest}`;
+        		}
+        	} else {
+        		loanInterestRow.style.display = 'none';
+        	}
         }
     }
     
@@ -4785,6 +4810,256 @@ socket.on('welcome', (payload) => {
     setTimeout(initializeChatSystem, 100);
 });
 
+// Bank Loan System Functions
+function updateDebtDisplay(state) {
+	const me = state.players[myPlayerId];
+	if (!me) return;
+	
+	const debt = me.debt || 0;
+	const debtCard = document.getElementById('debt-card');
+	const debtValue = document.getElementById('debt-value');
+	
+	if (debt > 0) {
+		if (debtCard) debtCard.classList.remove('hidden');
+		if (debtValue) debtValue.textContent = `$${debt.toLocaleString()}`;
+	} else {
+		if (debtCard) debtCard.classList.add('hidden');
+	}
+}
+
+function calculatePlayerNetWorthClient(state) {
+	const me = state.players[myPlayerId];
+	if (!me) return 0;
+	
+	const cash = me.cash || 0;
+	let propertyValue = 0;
+	
+	if (state.grid) {
+		for (let r = 0; r < state.grid.length; r++) {
+			for (let c = 0; c < state.grid[r].length; c++) {
+				const tile = state.grid[r][c];
+				if (tile && tile.ownerId === myPlayerId) {
+					propertyValue += tile.value || 0;
+				}
+			}
+		}
+	}
+	
+	const cityHallContributions = state.cityHall?.contributors?.[myPlayerId]?.totalContributed || 0;
+	const debt = me.debt || 0;
+	
+	return cash + propertyValue + cityHallContributions - debt;
+}
+
+function calculateInterestRate(netWorth, debt) {
+	if (debt <= 0 || netWorth < 5000) return 0;
+	
+	const maxBorrow = Math.floor(netWorth * 0.05);
+	if (maxBorrow <= 0) return 0.10;
+	
+	const utilization = debt / maxBorrow;
+	const minRate = 0.03;
+	const maxRate = 0.10;
+	return minRate + (maxRate - minRate) * utilization;
+}
+
+function openBankModal() {
+	const modal = document.getElementById('bank-modal');
+	if (!modal || !currentState) return;
+	
+	audioManager.playSound('switch', 1);
+	
+	const me = currentState.players[myPlayerId];
+	if (!me) return;
+	
+	const netWorth = calculatePlayerNetWorthClient(currentState);
+	const currentDebt = me.debt || 0;
+	const cash = me.cash || 0;
+	const eligible = netWorth >= 5000;
+	const maxBorrow = eligible ? Math.floor(netWorth * 0.05) : 0;
+	const availableBorrow = Math.max(0, maxBorrow - currentDebt);
+	const interestRate = calculateInterestRate(netWorth, currentDebt);
+	
+	// Update info display
+	document.getElementById('bank-networth').textContent = `$${netWorth.toLocaleString()}`;
+	document.getElementById('bank-current-debt').textContent = `$${currentDebt.toLocaleString()}`;
+	document.getElementById('bank-max-borrow').textContent = `$${maxBorrow.toLocaleString()}`;
+	document.getElementById('bank-available-borrow').textContent = `$${availableBorrow.toLocaleString()}`;
+	document.getElementById('bank-interest-rate').textContent = `${(interestRate * 100).toFixed(1)}%`;
+	
+	// Show/hide sections based on eligibility
+	const actionSection = document.getElementById('bank-action-section');
+	const ineligibleSection = document.getElementById('bank-ineligible-section');
+	
+	if (!eligible) {
+		actionSection.style.display = 'none';
+		ineligibleSection.style.display = 'block';
+	} else {
+		ineligibleSection.style.display = 'none';
+		actionSection.style.display = 'block';
+		
+		// Setup single loan slider
+		const loanSlider = document.getElementById('loan-slider');
+		const targetDebtDisplay = document.getElementById('target-debt-display');
+		const liveInterestRate = document.getElementById('live-interest-rate');
+		const liveDailyInterest = document.getElementById('live-daily-interest');
+		const actionInfo = document.getElementById('bank-action-info');
+		const actionIcon = document.getElementById('action-icon');
+		const actionText = document.getElementById('action-text');
+		const confirmButton = document.getElementById('confirm-loan-button');
+		const buttonText = document.getElementById('button-text');
+		const currentMarker = document.getElementById('current-debt-marker');
+		const maxLabel = document.getElementById('slider-max-label');
+		
+		// Set slider range and initial value
+		loanSlider.min = 0;
+		loanSlider.max = maxBorrow;
+		loanSlider.value = currentDebt;
+		loanSlider.step = 10;
+		
+		// Update max label
+		maxLabel.textContent = `Max: $${maxBorrow.toLocaleString()}`;
+		
+		// Position current debt marker
+		const markerPosition = maxBorrow > 0 ? (currentDebt / maxBorrow) * 100 : 0;
+		currentMarker.style.left = `${markerPosition}%`;
+		
+		// Update displays with current values
+		updateLoanSliderDisplay(currentDebt, currentDebt, netWorth, cash, maxBorrow);
+		
+		// Slider input handler
+		loanSlider.oninput = function() {
+			const targetDebt = Number(this.value);
+			updateLoanSliderDisplay(targetDebt, currentDebt, netWorth, cash, maxBorrow);
+		};
+	}
+	
+	modal.style.display = 'flex';
+}
+
+function updateLoanSliderDisplay(targetDebt, currentDebt, netWorth, cash, maxBorrow) {
+	const targetDebtDisplay = document.getElementById('target-debt-display');
+	const liveInterestRate = document.getElementById('live-interest-rate');
+	const liveDailyInterest = document.getElementById('live-daily-interest');
+	const actionIcon = document.getElementById('action-icon');
+	const actionText = document.getElementById('action-text');
+	const confirmButton = document.getElementById('confirm-loan-button');
+	const buttonText = document.getElementById('button-text');
+	
+	// Update target debt display
+	targetDebtDisplay.textContent = `$${targetDebt.toLocaleString()}`;
+	
+	// Calculate interest for target debt
+	const targetInterestRate = calculateInterestRate(netWorth, targetDebt);
+	const targetDailyInterest = targetDebt > 0 ? Math.floor(targetDebt * targetInterestRate) : 0;
+	
+	// Update live stats
+	liveInterestRate.textContent = `${(targetInterestRate * 100).toFixed(1)}%`;
+	liveDailyInterest.textContent = `$${targetDailyInterest.toLocaleString()}`;
+	
+	// Determine action type
+	const difference = targetDebt - currentDebt;
+	
+	if (Math.abs(difference) < 10) {
+		// No change
+		actionIcon.textContent = '↔️';
+		actionText.textContent = 'No change to debt';
+		confirmButton.disabled = true;
+		confirmButton.classList.add('disabled');
+		buttonText.textContent = 'No Change';
+	} else if (difference > 0) {
+		// Borrowing more
+		const borrowAmount = difference;
+		actionIcon.textContent = '📈';
+		actionText.textContent = `Borrow $${borrowAmount.toLocaleString()} more`;
+		confirmButton.disabled = false;
+		confirmButton.classList.remove('disabled');
+		buttonText.textContent = `Borrow $${borrowAmount.toLocaleString()}`;
+		
+		// Check if can afford (always can borrow within limit)
+		if (targetDebt > maxBorrow) {
+			confirmButton.disabled = true;
+			confirmButton.classList.add('disabled');
+			actionText.textContent = `Cannot borrow beyond limit`;
+		}
+	} else {
+		// Repaying debt
+		const repayAmount = -difference;
+		actionIcon.textContent = '📉';
+		actionText.textContent = `Repay $${repayAmount.toLocaleString()} of debt`;
+		confirmButton.disabled = false;
+		confirmButton.classList.remove('disabled');
+		buttonText.textContent = `Repay $${repayAmount.toLocaleString()}`;
+		
+		// Check if can afford repayment
+		if (repayAmount > cash) {
+			confirmButton.disabled = true;
+			confirmButton.classList.add('disabled');
+			actionText.textContent = `Insufficient cash (need $${repayAmount.toLocaleString()}, have $${cash.toLocaleString()})`;
+		}
+	}
+}
+
+function closeBankModal() {
+	const modal = document.getElementById('bank-modal');
+	if (modal) {
+		modal.style.display = 'none';
+		audioManager.playSound('switch', 2);
+	}
+}
+
+function confirmLoanAction() {
+	if (!currentState) return;
+	
+	const me = currentState.players[myPlayerId];
+	if (!me) return;
+	
+	const loanSlider = document.getElementById('loan-slider');
+	const targetDebt = Number(loanSlider.value);
+	const currentDebt = me.debt || 0;
+	const difference = targetDebt - currentDebt;
+	
+	if (Math.abs(difference) < 10) {
+		Toast.show('No change to debt', 'info');
+		return;
+	}
+	
+	if (difference > 0) {
+		// Borrowing more
+		const borrowAmount = difference;
+		socket.emit('borrowLoan', { amount: borrowAmount });
+		audioManager.playSound('click', 1);
+		closeBankModal();
+	} else {
+		// Repaying debt
+		const repayAmount = -difference;
+		socket.emit('repayLoan', { amount: repayAmount });
+		audioManager.playSound('click', 1);
+		closeBankModal();
+	}
+}
+
+function setupBankControls() {
+	const bankButton = document.getElementById('bank-button');
+	const bankModal = document.getElementById('bank-modal');
+	
+	if (bankButton) {
+		bankButton.addEventListener('click', () => {
+			openBankModal();
+		});
+		addButtonSounds(bankButton, 'click', 5);
+	}
+	
+	// Close modal when clicking outside
+	if (bankModal) {
+		bankModal.addEventListener('click', (e) => {
+			if (e.target === bankModal) {
+				closeBankModal();
+			}
+		});
+	}
+}
+
 // Make functions available globally for onclick handlers
 window.buyProperty = buyProperty;
 window.unlistProperty = unlistProperty;
@@ -4794,6 +5069,9 @@ window.setApartmentUnitRent = setApartmentUnitRent;
 window.showApartmentModal = showApartmentModal;
 window.showCityHallModal = showCityHallModal;
 window.showDedicationModal = showDedicationModal;
+window.openBankModal = openBankModal;
+window.closeBankModal = closeBankModal;
+window.confirmLoanAction = confirmLoanAction;
 
 // Initialize chat when page loads
 document.addEventListener('DOMContentLoaded', () => {

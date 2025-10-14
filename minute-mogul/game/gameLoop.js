@@ -1,4 +1,4 @@
-const { resetDailyStoreMetrics, ALLOWANCE_MIN, ALLOWANCE_MAX, updateHeatmap, updateMarketConditions, CITY_HALL_TIERS, getCityHallTier, getNextCityHallTier, getTileById, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL } = require('./gameState');
+const { resetDailyStoreMetrics, ALLOWANCE_MIN, ALLOWANCE_MAX, updateHeatmap, updateMarketConditions, CITY_HALL_TIERS, getCityHallTier, getNextCityHallTier, getTileById, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL, calculatePlayerNetWorth, calculateDailyInterest, isInForeclosure } = require('./gameState');
 
 function getTile(r, c, gameState) {
 	return gameState.grid?.[r]?.[c] || null;
@@ -589,6 +589,7 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 	// Calculate final leaderboard before ending
 	const scores = [];
 	for (const pid of Object.keys(gameState.players)) {
+		const netWorth = calculatePlayerNetWorth(pid, gameState);
 		let propertyValue = 0;
 		const gridSize = gameState.gridSize || 10;
 		for (let r = 0; r < gridSize; r += 1) {
@@ -598,16 +599,18 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 				}
 			}
 			const cash = gameState.players[pid].cash || 0;
+			const debt = gameState.players[pid].debt || 0;
 			
 			// Include City Hall contributions in net worth
 			const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
 			
 			scores.push({ 
 				playerId: pid, 
-				netWorth: cash + propertyValue + cityHallContributions, 
+				netWorth: netWorth, 
 				cash, 
 				propertyValue, 
 				cityHallContributions,
+				debt,
 				playerName: gameState.players[pid].name 
 			});
 		}
@@ -1025,14 +1028,147 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 					}
 			}
 
+			// Process daily loan interest payments
+			for (const pid of Object.keys(gameState.players)) {
+				const player = gameState.players[pid];
+				if (player.debt && player.debt > 0) {
+					const interestAmount = calculateDailyInterest(pid, gameState);
+					
+					if (interestAmount > 0) {
+						const earnings = gameState.dailyEarnings[pid];
+						const totalEarnings = earnings ? (earnings.total || 0) : 0;
+						
+						if (totalEarnings >= interestAmount) {
+							// Deduct interest from earnings
+							player.cash -= interestAmount;
+							player.totalInterestPaid = (player.totalInterestPaid || 0) + interestAmount;
+							
+							// Track interest as a cost in daily earnings
+							if (!gameState.dailyEarnings[pid]) {
+								gameState.dailyEarnings[pid] = { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
+							}
+							gameState.dailyEarnings[pid].loanInterest = interestAmount;
+						} else {
+							// Not enough earnings to cover interest - add to debt
+							const unpaidInterest = interestAmount - Math.max(0, totalEarnings);
+							player.debt += unpaidInterest;
+							player.cash -= Math.max(0, totalEarnings); // Pay what we can
+							player.totalInterestPaid = (player.totalInterestPaid || 0) + Math.max(0, totalEarnings);
+							
+							// Track interest as a cost
+							if (!gameState.dailyEarnings[pid]) {
+								gameState.dailyEarnings[pid] = { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
+							}
+							gameState.dailyEarnings[pid].loanInterest = interestAmount;
+							gameState.dailyEarnings[pid].unpaidInterest = unpaidInterest;
+						}
+					}
+				}
+			}
+			
+			// Check for foreclosures
+			for (const pid of Object.keys(gameState.players)) {
+				const player = gameState.players[pid];
+				if (isInForeclosure(pid, gameState)) {
+					let remainingDebt = player.debt;
+					const cash = player.cash || 0;
+					
+					// Step 1: Try to cover debt with available cash first
+					const cashPayment = Math.min(cash, remainingDebt);
+					if (cashPayment > 0) {
+						player.cash -= cashPayment;
+						remainingDebt -= cashPayment;
+						player.debt = remainingDebt;
+						
+						if (process.env.DEBUG === 'TRUE') {
+							console.log(`[GameLoop] Foreclosure: Player ${pid} paid $${cashPayment} from cash, remaining debt: $${remainingDebt}`);
+						}
+					}
+					
+					// Step 2: If debt still remains, seize properties
+					if (remainingDebt > 0) {
+						const playerProperties = [];
+						
+						// Collect all player properties
+						for (let r = 0; r < gridSize; r += 1) {
+							for (let c = 0; c < gridSize; c += 1) {
+								const t = getTile(r, c, gameState);
+								if (t && t.ownerId === pid) {
+									playerProperties.push({ tile: t, value: t.value || 0 });
+								}
+							}
+						}
+						
+						// Sort by value (most valuable first)
+						playerProperties.sort((a, b) => b.value - a.value);
+						
+						// Seize properties until debt is covered
+						const seizedProperties = [];
+						
+						for (const prop of playerProperties) {
+							if (remainingDebt <= 0) break;
+							
+							// Transfer to city
+							prop.tile.ownerId = 'natural';
+							prop.tile.isListed = true;
+							prop.tile.askingPrice = prop.tile.value;
+							
+							seizedProperties.push(prop.tile.id);
+							remainingDebt -= prop.value;
+						}
+						
+						// Clear the debt
+						player.debt = 0;
+						
+						// Log foreclosure event
+						if (cashPayment > 0 && seizedProperties.length > 0) {
+							gameState.actionLog.unshift({
+								at: Date.now(),
+								type: 'foreclosure',
+								playerId: pid,
+								cashSeized: cashPayment,
+								propertiesSeized: seizedProperties.length,
+								message: `Bank seized $${cashPayment} cash and ${seizedProperties.length} properties`
+							});
+						} else if (seizedProperties.length > 0) {
+							gameState.actionLog.unshift({
+								at: Date.now(),
+								type: 'foreclosure',
+								playerId: pid,
+								propertiesSeized: seizedProperties.length,
+								message: `Bank foreclosed on ${seizedProperties.length} properties`
+							});
+						}
+						
+						if (process.env.DEBUG === 'TRUE') {
+							console.log(`[GameLoop] Foreclosure: Player ${pid} had ${seizedProperties.length} properties seized`);
+						}
+					} else {
+						// Debt fully paid with cash, no property seizure needed
+						gameState.actionLog.unshift({
+							at: Date.now(),
+							type: 'foreclosure_avoided',
+							playerId: pid,
+							cashSeized: cashPayment,
+							message: `Foreclosure: Bank seized $${cashPayment} cash to clear debt`
+						});
+						
+						if (process.env.DEBUG === 'TRUE') {
+							console.log(`[GameLoop] Foreclosure: Player ${pid} debt cleared with $${cashPayment} cash, no properties seized`);
+						}
+					}
+				}
+			}
+			
 			// finalize player totals and compute leaderboard by net worth (cash + tile values)
 			for (const pid of Object.keys(gameState.players)) {
 					const e = gameState.dailyEarnings[pid] || { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
-					e.total = (e.rent || 0) + (e.storeProfit || 0) - (e.storeCosts || 0) - (e.homeCosts || 0);
+					e.total = (e.rent || 0) + (e.storeProfit || 0) - (e.storeCosts || 0) - (e.homeCosts || 0) - (e.loanInterest || 0);
 					gameState.dailyEarnings[pid] = e;
 			}
 			const scores = [];
 			for (const pid of Object.keys(gameState.players)) {
+					const netWorth = calculatePlayerNetWorth(pid, gameState);
 					let propertyValue = 0;
 					for (let r = 0; r < gridSize; r += 1) {
 							for (let c = 0; c < gridSize; c += 1) {
@@ -1041,16 +1177,18 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 							}
 					}
 					const cash = gameState.players[pid].cash || 0;
+					const debt = gameState.players[pid].debt || 0;
 					
 					// Include City Hall contributions in net worth
 					const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
 					
 					scores.push({ 
 						playerId: pid, 
-						netWorth: cash + propertyValue + cityHallContributions, 
+						netWorth: netWorth, 
 						cash, 
 						propertyValue,
-						cityHallContributions
+						cityHallContributions,
+						debt
 					});
 			}
 			scores.sort((a, b) => b.netWorth - a.netWorth);

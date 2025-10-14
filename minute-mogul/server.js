@@ -5,7 +5,7 @@ const { Server } = require('socket.io');
 const crypto = require('crypto');
 require('dotenv').config();
 
-const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL } = require('./game/gameState');
+const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL, calculatePlayerNetWorth, isEligibleForLoan, getMaxBorrowAmount, calculateDailyInterestRate, calculateDailyInterest, isInForeclosure } = require('./game/gameState');
 const { startGameLoop, processDayCycle } = require('./game/gameLoop');
 
 const PORT = process.env.PORT || 3766;
@@ -2333,6 +2333,134 @@ io.on('connection', (socket) => {
     });
 
     // Handle disconnect (keep player state persistent)
+    // Bank Loan System - Borrow
+    socket.on('borrowLoan', rateLimitMiddleware(function(data) {
+        try {
+            const roomId = socketToRoomId[socket.id];
+            if (!roomId) {
+                socket.emit('actionError', { code: 'NO_ROOM', message: 'Not in a room' });
+                return;
+            }
+            
+            const room = rooms[roomId];
+            if (!room || !room.gameStarted) {
+                socket.emit('actionError', { code: 'GAME_NOT_STARTED', message: 'Game not started' });
+                return;
+            }
+            
+            const pid = socketToPlayerId[socket.id];
+            const player = room.gameState.players[pid];
+            if (!player) {
+                socket.emit('actionError', { code: 'PLAYER_NOT_FOUND', message: 'Player not found' });
+                return;
+            }
+            
+            const amount = Number(data && data.amount);
+            if (!Number.isFinite(amount) || amount <= 0) {
+                throw new Error('Invalid loan amount');
+            }
+            
+            // Check eligibility
+            if (!isEligibleForLoan(pid, room.gameState)) {
+                throw new Error('Not eligible for loans - need $5,000 net worth');
+            }
+            
+            // Check borrowing limit
+            const maxBorrow = getMaxBorrowAmount(pid, room.gameState);
+            if (amount > maxBorrow) {
+                throw new Error(`Cannot borrow more than $${maxBorrow.toLocaleString()} (5% of net worth minus current debt)`);
+            }
+            
+            // Process the loan
+            player.cash += amount;
+            player.debt = (player.debt || 0) + amount;
+            
+            // Log the action
+            room.gameState.actionLog.unshift({
+                at: Date.now(),
+                type: 'loan_borrow',
+                playerId: pid,
+                amount: amount,
+                message: `Borrowed $${amount.toLocaleString()} from the Bank`
+            });
+            
+            // Broadcast updated state
+            io.to(roomId).emit('gameStateUpdate', room.gameState);
+            
+            if (process.env.DEBUG === 'TRUE') {
+                console.log(`[Bank] Player ${pid} borrowed $${amount}, new debt: $${player.debt}`);
+            }
+            
+        } catch (err) {
+            socket.emit('actionError', { code: 'BORROW_FAILED', message: err.message || 'Failed to borrow' });
+        }
+    }));
+    
+    // Bank Loan System - Repay
+    socket.on('repayLoan', rateLimitMiddleware(function(data) {
+        try {
+            const roomId = socketToRoomId[socket.id];
+            if (!roomId) {
+                socket.emit('actionError', { code: 'NO_ROOM', message: 'Not in a room' });
+                return;
+            }
+            
+            const room = rooms[roomId];
+            if (!room || !room.gameStarted) {
+                socket.emit('actionError', { code: 'GAME_NOT_STARTED', message: 'Game not started' });
+                return;
+            }
+            
+            const pid = socketToPlayerId[socket.id];
+            const player = room.gameState.players[pid];
+            if (!player) {
+                socket.emit('actionError', { code: 'PLAYER_NOT_FOUND', message: 'Player not found' });
+                return;
+            }
+            
+            const amount = Number(data && data.amount);
+            if (!Number.isFinite(amount) || amount <= 0) {
+                throw new Error('Invalid repayment amount');
+            }
+            
+            // Check if player has debt
+            if (!player.debt || player.debt <= 0) {
+                throw new Error('You have no debt to repay');
+            }
+            
+            // Check if player has enough cash
+            if (player.cash < amount) {
+                throw new Error('Insufficient cash to repay loan');
+            }
+            
+            // Can't repay more than the debt
+            const actualRepayment = Math.min(amount, player.debt);
+            
+            // Process the repayment
+            player.cash -= actualRepayment;
+            player.debt -= actualRepayment;
+            
+            // Log the action
+            room.gameState.actionLog.unshift({
+                at: Date.now(),
+                type: 'loan_repay',
+                playerId: pid,
+                amount: actualRepayment,
+                message: `Repaid $${actualRepayment.toLocaleString()} to the Bank`
+            });
+            
+            // Broadcast updated state
+            io.to(roomId).emit('gameStateUpdate', room.gameState);
+            
+            if (process.env.DEBUG === 'TRUE') {
+                console.log(`[Bank] Player ${pid} repaid $${actualRepayment}, remaining debt: $${player.debt}`);
+            }
+            
+        } catch (err) {
+            socket.emit('actionError', { code: 'REPAY_FAILED', message: err.message || 'Failed to repay loan' });
+        }
+    }));
+
     socket.on('disconnect', () => {
         if (process.env.DEBUG === 'TRUE') console.log(`Player disconnected: ${socket.id}`);
         

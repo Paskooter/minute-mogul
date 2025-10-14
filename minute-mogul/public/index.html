@@ -51,6 +51,13 @@
 					<div class="stat-label">Net Worth</div>
 					<div class="stat-value" id="networth-value">$0</div>
 				</div>
+				<div class="stat-card debt-card hidden" id="debt-card">
+					<div class="stat-label">Debt</div>
+					<div class="stat-value" id="debt-value">$0</div>
+				</div>
+				<!--<button id="bank-button" class="bank-button" title="Bank Loans">
+					🏦 Bank
+				</button>-->
 			</div>
 			<div class="header-timer">
 				<div id="timer" class="timer-display">
@@ -102,6 +109,10 @@
 								</div>
 								<div class="earn-row">
 									<span class="earn-label">Store Costs</span>
+									<span class="earn-value negative">$0</span>
+								</div>
+								<div class="earn-row" id="loan-interest-row" style="display: none;">
+									<span class="earn-label">💸 Loan Interest</span>
 									<span class="earn-value negative">$0</span>
 								</div>
 							</div>
@@ -164,6 +175,9 @@
 							<button id="open-marketplace" class="btn btn-marketplace">
 								<span class="btn-icon">🏪</span>
 								<span class="btn-text">Property Marketplace</span>
+							</button>
+							<button id="bank-button" class="btn btn-marketplace" title="Bank Loans">
+								🏦 Bank
 							</button>
 						</div>
 					</div>
@@ -397,6 +411,90 @@
 				</div>
 				<div id="apartment-units">
 					<!-- Unit details will be populated here -->
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Bank Loan Modal -->
+	<div id="bank-modal" class="modal" style="display: none;">
+		<div class="modal-content bank-modal-content">
+			<div class="modal-header">
+				<h2>🏦 Bank Loans</h2>
+				<button class="modal-close" onclick="closeBankModal()">&times;</button>
+			</div>
+			<div class="modal-body">
+				<div id="bank-details" class="bank-details">
+					<div class="bank-info-section">
+						<h3>Your Financial Status</h3>
+						<div class="bank-stat-row">
+							<span class="bank-stat-label">Net Worth:</span>
+							<span class="bank-stat-value" id="bank-networth">$0</span>
+						</div>
+						<div class="bank-stat-row">
+							<span class="bank-stat-label">Current Debt:</span>
+							<span class="bank-stat-value" id="bank-current-debt">$0</span>
+						</div>
+						<div class="bank-stat-row">
+							<span class="bank-stat-label">Max Borrow (5% of Net Worth):</span>
+							<span class="bank-stat-value" id="bank-max-borrow">$0</span>
+						</div>
+						<div class="bank-stat-row">
+							<span class="bank-stat-label">Available to Borrow:</span>
+							<span class="bank-stat-value" id="bank-available-borrow">$0</span>
+						</div>
+						<div class="bank-stat-row">
+							<span class="bank-stat-label">Daily Interest Rate:</span>
+							<span class="bank-stat-value" id="bank-interest-rate">0%</span>
+						</div>
+					</div>
+					
+					<div class="bank-action-section" id="bank-action-section">
+						<h3>Manage Loan</h3>
+						<p class="bank-description">Move the slider left to repay debt, or right to borrow more. Interest rate scales from 3% to 10% daily based on utilization. Foreclosure occurs if debt exceeds 10% of net worth.</p>
+						
+						<div class="bank-live-stats">
+							<div class="bank-live-stat">
+								<span class="bank-live-label">Target Debt:</span>
+								<span class="bank-live-value" id="target-debt-display">$0</span>
+							</div>
+							<div class="bank-live-stat">
+								<span class="bank-live-label">Interest Rate:</span>
+								<span class="bank-live-value" id="live-interest-rate">0%</span>
+							</div>
+							<div class="bank-live-stat">
+								<span class="bank-live-label">Daily Interest:</span>
+								<span class="bank-live-value" id="live-daily-interest">$0</span>
+							</div>
+						</div>
+						
+						<div class="bank-slider-container">
+							<div class="bank-slider-labels">
+								<span class="slider-label-left">$0 (Debt Free)</span>
+								<span class="slider-label-right" id="slider-max-label">Max: $0</span>
+							</div>
+							<input type="range" id="loan-slider" class="bank-slider" min="0" max="1000" value="0" step="10">
+							<div class="bank-slider-markers">
+								<span class="slider-marker current-marker" id="current-debt-marker" style="left: 0%;">
+									<span class="marker-label">Current</span>
+								</span>
+							</div>
+						</div>
+						
+						<div class="bank-action-info" id="bank-action-info">
+							<span class="action-icon" id="action-icon">↔️</span>
+							<span class="action-text" id="action-text">Move slider to adjust debt</span>
+						</div>
+						
+						<button id="confirm-loan-button" class="bank-action-button" onclick="confirmLoanAction()" disabled>
+							<span id="button-text">Confirm</span>
+						</button>
+					</div>
+					
+					<div class="bank-ineligible-section" id="bank-ineligible-section" style="display: none;">
+						<h3>Not Eligible</h3>
+						<p class="bank-description">You need a net worth of at least $5,000 to borrow from the bank. Build your empire!</p>
+					</div>
 				</div>
 			</div>
 		</div>

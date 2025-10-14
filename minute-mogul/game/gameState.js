@@ -386,6 +386,9 @@ function addPlayerIfNotExists(playerId, displayName = null, gameStateObj = null)
 			displayName: displayName || `Player ${playerId.slice(-4)}`,
 			cash: 500,
 			civicStanding: 0,
+			// Bank loan system
+			debt: 0, // Current outstanding loan amount
+			totalInterestPaid: 0, // Track total interest paid over time
 		};
 	}
 	return state.players[playerId];
@@ -413,6 +416,9 @@ function addPlayerToGameState(playerId, details, gameStateObj = null) {
 		civicStanding: details.civicStanding || 0,
 		name: details.name || `Player ${playerId.slice(0, 4)}`,
 		displayName: details.displayName || details.name || `Player ${playerId.slice(0, 4)}`,
+		// Bank loan system
+		debt: details.debt || 0,
+		totalInterestPaid: details.totalInterestPaid || 0,
 	};
 }
 
@@ -754,6 +760,139 @@ function updateMarketConditions(gameStateObj = null) {
 	state.marketConditions.retailDrought = citizensPerStore > state.marketConditions.droughtThreshold;
 }
 
+// Bank Loan System Functions
+
+/**
+ * Calculate a player's net worth including all assets and liabilities
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {number} The player's net worth
+ */
+function calculatePlayerNetWorth(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (!player) return 0;
+	
+	const cash = player.cash || 0;
+	const gridSize = state.gridSize || 10;
+	
+	// Calculate property value
+	let propertyValue = 0;
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
+			const tile = state.grid[r][c];
+			if (tile && tile.ownerId === playerId) {
+				propertyValue += (tile.value || 0);
+			}
+		}
+	}
+	
+	// Include City Hall contributions
+	const cityHallContributions = state.cityHall?.contributors?.[playerId]?.totalContributed || 0;
+	
+	// Subtract debt as liability
+	const debt = player.debt || 0;
+	
+	return cash + propertyValue + cityHallContributions - debt;
+}
+
+/**
+ * Check if a player is eligible to borrow from the bank
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {boolean} True if the player is eligible
+ */
+function isEligibleForLoan(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (!player) return false;
+	
+	const netWorth = calculatePlayerNetWorth(playerId, state);
+	return netWorth >= 5000;
+}
+
+/**
+ * Calculate the maximum amount a player can borrow
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {number} The maximum borrowable amount
+ */
+function getMaxBorrowAmount(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (!player) return 0;
+	
+	const netWorth = calculatePlayerNetWorth(playerId, state);
+	if (netWorth < 5000) return 0;
+	
+	const maxBorrow = Math.floor(netWorth * 0.05); // 5% of net worth
+	const currentDebt = player.debt || 0;
+	
+	// Can only borrow up to the limit minus current debt
+	return Math.max(0, maxBorrow - currentDebt);
+}
+
+/**
+ * Calculate the daily interest rate based on loan utilization
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {number} The daily interest rate (0.03 to 0.10)
+ */
+function calculateDailyInterestRate(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (!player || !player.debt || player.debt <= 0) return 0;
+	
+	const netWorth = calculatePlayerNetWorth(playerId, state);
+	const maxBorrow = Math.floor(netWorth * 0.05);
+	
+	if (maxBorrow <= 0) return 0.10; // Maximum rate if net worth is too low
+	
+	// Calculate utilization: how much of the 5% limit is being used
+	const utilization = player.debt / maxBorrow;
+	
+	// Scale interest rate from 3% (low utilization) to 10% (full utilization)
+	// If utilization = 0.1 (10% of limit), rate = 3%
+	// If utilization = 1.0 (100% of limit), rate = 10%
+	const minRate = 0.03;
+	const maxRate = 0.10;
+	const rate = minRate + (maxRate - minRate) * utilization;
+	
+	return Math.min(maxRate, Math.max(minRate, rate));
+}
+
+/**
+ * Calculate the daily interest payment for a player's loan
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {number} The daily interest amount
+ */
+function calculateDailyInterest(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (!player || !player.debt || player.debt <= 0) return 0;
+	
+	const rate = calculateDailyInterestRate(playerId, state);
+	return Math.floor(player.debt * rate);
+}
+
+/**
+ * Check if a player is in danger of foreclosure
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {boolean} True if debt exceeds 10% of net worth
+ */
+function isInForeclosure(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (!player || !player.debt || player.debt <= 0) return false;
+	
+	const netWorth = calculatePlayerNetWorth(playerId, state);
+	const foreclosureThreshold = netWorth * 0.10;
+	
+	return player.debt > foreclosureThreshold;
+}
+
 module.exports = {
 	gameState,
 	createGameState,
@@ -786,6 +925,13 @@ module.exports = {
 	advanceTutorialStep,
 	setTutorialGuidance,
 	completeTutorialStep,
+	// Bank loan system
+	calculatePlayerNetWorth,
+	isEligibleForLoan,
+	getMaxBorrowAmount,
+	calculateDailyInterestRate,
+	calculateDailyInterest,
+	isInForeclosure,
 };
 
 

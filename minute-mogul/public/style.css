@@ -176,6 +176,39 @@ body {
 	box-shadow: 0 4px 12px rgba(168, 85, 247, 0.3);
 }
 
+.stat-card.debt-card {
+	border-color: var(--accent-red);
+}
+
+.stat-card.debt-card:hover {
+	border-color: var(--accent-red);
+	box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+}
+
+/* Bank Button */
+.bank-button {
+	background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+	color: var(--text-primary);
+	border: none;
+	border-radius: var(--radius-md);
+	padding: 10px 18px;
+	font-size: 0.9rem;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all var(--transition-normal);
+	box-shadow: var(--shadow-md);
+	white-space: nowrap;
+}
+
+.bank-button:hover {
+	transform: translateY(-2px);
+	box-shadow: 0 6px 16px rgba(59, 130, 246, 0.4);
+}
+
+.bank-button:active {
+	transform: translateY(0);
+}
+
 .stat-label {
 	font-size: 0.75rem;
 	color: var(--text-muted);
@@ -3523,4 +3556,252 @@ select:focus-visible {
 	.chat-message-text {
 		font-size: 0.8rem;
 	}
+}
+
+/* Bank Modal Styles */
+.bank-modal-content {
+	max-width: 650px;
+}
+
+.bank-details {
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+}
+
+.bank-info-section,
+.bank-action-section,
+.bank-ineligible-section {
+	background: rgba(255, 255, 255, 0.03);
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: var(--radius-lg);
+	padding: 20px;
+}
+
+.bank-info-section h3,
+.bank-action-section h3,
+.bank-ineligible-section h3 {
+	margin-top: 0;
+	margin-bottom: 16px;
+	color: var(--text-primary);
+	font-size: 1.1rem;
+}
+
+.bank-stat-row {
+	display: flex;
+	justify-content: space-between;
+	padding: 12px 0;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.bank-stat-row:last-child {
+	border-bottom: none;
+}
+
+.bank-stat-label {
+	color: var(--text-secondary);
+	font-size: 0.9rem;
+}
+
+.bank-stat-value {
+	color: var(--text-primary);
+	font-weight: 600;
+	font-size: 1rem;
+}
+
+.bank-description {
+	color: var(--text-muted);
+	font-size: 0.9rem;
+	margin-bottom: 20px;
+	line-height: 1.5;
+}
+
+.bank-live-stats {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 16px;
+	margin-bottom: 24px;
+	padding: 16px;
+	background: rgba(255, 255, 255, 0.02);
+	border-radius: var(--radius-md);
+	border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.bank-live-stat {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	text-align: center;
+}
+
+.bank-live-label {
+	font-size: 0.75rem;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+}
+
+.bank-live-value {
+	font-size: 1.1rem;
+	font-weight: 700;
+	color: var(--accent-green);
+}
+
+.bank-slider-container {
+	margin: 20px 0;
+	position: relative;
+}
+
+.bank-slider-labels {
+	display: flex;
+	justify-content: space-between;
+	margin-bottom: 8px;
+	font-size: 0.8rem;
+	color: var(--text-muted);
+}
+
+.slider-label-left {
+	color: var(--accent-green);
+}
+
+.slider-label-right {
+	color: var(--accent-orange);
+}
+
+.bank-slider-markers {
+	position: relative;
+	height: 24px;
+	margin-top: 8px;
+}
+
+.slider-marker {
+	position: absolute;
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+}
+
+.current-marker {
+	color: var(--accent-blue);
+}
+
+.current-marker::before {
+	content: '▼';
+	font-size: 0.8rem;
+}
+
+.marker-label {
+	font-size: 0.7rem;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	white-space: nowrap;
+}
+
+.bank-action-info {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 16px;
+	background: rgba(255, 255, 255, 0.03);
+	border-radius: var(--radius-md);
+	margin: 20px 0;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.action-icon {
+	font-size: 1.5rem;
+}
+
+.action-text {
+	flex: 1;
+	color: var(--text-secondary);
+	font-size: 0.95rem;
+}
+
+.bank-slider {
+	width: 100%;
+	height: 8px;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.1);
+	outline: none;
+	-webkit-appearance: none;
+}
+
+.bank-slider::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+	cursor: pointer;
+	transition: all var(--transition-fast);
+}
+
+.bank-slider::-webkit-slider-thumb:hover {
+	transform: scale(1.2);
+	box-shadow: 0 0 0 8px rgba(59, 130, 246, 0.2);
+}
+
+.bank-slider::-moz-range-thumb {
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+	cursor: pointer;
+	border: none;
+	transition: all var(--transition-fast);
+}
+
+.bank-slider::-moz-range-thumb:hover {
+	transform: scale(1.2);
+	box-shadow: 0 0 0 8px rgba(59, 130, 246, 0.2);
+}
+
+.bank-action-button {
+	width: 100%;
+	padding: 14px 24px;
+	background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+	color: var(--text-primary);
+	border: none;
+	border-radius: var(--radius-md);
+	font-size: 1rem;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all var(--transition-normal);
+	box-shadow: var(--shadow-md);
+}
+
+.bank-action-button:hover {
+	transform: translateY(-2px);
+	box-shadow: 0 8px 20px rgba(59, 130, 246, 0.4);
+}
+
+.bank-action-button:active {
+	transform: translateY(0);
+}
+
+.bank-action-button.disabled,
+.bank-action-button:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+	transform: none;
+}
+
+.bank-action-button.disabled:hover,
+.bank-action-button:disabled:hover {
+	transform: none;
+	box-shadow: var(--shadow-md);
+}
+
+.bank-ineligible-section {
+	border-color: var(--accent-orange);
+	background: rgba(245, 158, 11, 0.05);
+}
+
+.bank-ineligible-section h3 {
+	color: var(--accent-orange);
 }
