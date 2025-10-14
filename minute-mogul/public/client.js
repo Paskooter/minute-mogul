@@ -1718,11 +1718,32 @@ function appendTileControls(container, state, tile) {
                         upgradeCost = Math.floor((tile.value || 0) * 0.8);
                 }
             }
+			
+			// Check for upgrade restrictions
+			const isBuiltToday = tile.builtDay === state.day;
+			const isAlreadyUpgradedToday = tile.lastUpgradedDay === state.day;
+			const canUpgrade = !isBuiltToday && !isAlreadyUpgradedToday;
+			
 			upgradeBtn.textContent = `Upgrade (Lv ${tile.level || 0}) - $${upgradeCost}`;
-			upgradeBtn.addEventListener('click', () => {
-				socket.emit('upgradeTile', { tileId: tile.id });
-			});
-			addButtonSounds(upgradeBtn, 'click', 2);
+			
+			if (!canUpgrade) {
+				upgradeBtn.disabled = true;
+				upgradeBtn.style.opacity = '0.5';
+				upgradeBtn.style.cursor = 'not-allowed';
+				
+				// Set tooltip explaining why upgrade is disabled
+				if (isBuiltToday) {
+					upgradeBtn.setAttribute('title', 'Cannot upgrade on same day building was constructed');
+				} else if (isAlreadyUpgradedToday) {
+					upgradeBtn.setAttribute('title', 'Building can only be upgraded once per day');
+				}
+			} else {
+				upgradeBtn.addEventListener('click', () => {
+					socket.emit('upgradeTile', { tileId: tile.id });
+				});
+				addButtonSounds(upgradeBtn, 'click', 2);
+			}
+			
 			container.appendChild(upgradeBtn);
 		}
 
@@ -1934,27 +1955,31 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
         }
         if (tile.type === 'store' && tile.earnHistory && tile.earnHistory.length > 0) {
             const avgEarnings = tile.earnHistory.reduce((sum, val) => sum + (val || 0), 0) / tile.earnHistory.length;
-            
+
             // Calculate the actual profit multiplier using the same logic as backend
-            const profitMultiplier = 1.0 + Math.max(0, avgEarnings / 50);
+            // Linear scaling: base multiplier 1.0 + (avgEarnings - 15) / 50
+            // Don't count first $15 in avgEarnings
+            const profitMultiplier = 1.0 + Math.max(0, (avgEarnings - 15) / 50);
             const cappedMultiplier = Math.min(5.0, profitMultiplier);
             const profitBonus = ((cappedMultiplier - 1.0) * 100).toFixed(0);
-            
-            if (avgEarnings > 0) {
-                factorDetails += `<div class="factor">• Daily Profit ($${avgEarnings.toFixed(1)}): +${profitBonus}% value</div>`;
-            } else if (avgEarnings < 0) {
-                factorDetails += `<div class="factor">• Losing Money ($${avgEarnings.toFixed(1)}): -20% value</div>`;
-            }
-            
+
             if (tile.closed) {
                 factorDetails += `<div class="factor">• Store Closed: -40% value</div>`;
+            } else {
+                if (avgEarnings > 15) {
+                    factorDetails += `<div class="factor">• Daily Profit ($${avgEarnings.toFixed(1)}): +${profitBonus}% value</div>`;
+                } else if (avgEarnings > 0) {
+                    factorDetails += `<div class="factor">• Low Profit ($${avgEarnings.toFixed(1)}): +${profitBonus}% value</div>`;
+                } else if (avgEarnings < 0) {
+                    factorDetails += `<div class="factor">• Losing Money ($${avgEarnings.toFixed(1)}): -20% value</div>`;
+                }
             }
         }
         if (tile.type === 'home' && tile.occupiedBy) {
             factorDetails += `<div class="factor">• Occupied Home: +20% value</div>`;
         }
         if (state.marketConditions && state.marketConditions.housingCrisis && tile.type === 'home') {
-            factorDetails += `<div class="factor">• Housing Crisis: +20% value</div>`;
+            factorDetails += `<div class="factor">• Housing Crisis: +5% value</div>`;
         }
         if (state.marketConditions && state.marketConditions.retailDrought && tile.type === 'store') {
             factorDetails += `<div class="factor">• Retail Drought: +15% value</div>`;
@@ -1985,7 +2010,7 @@ function showTileTooltip(state, tile, x, y, sticky, forcePosition) {
             }
             
             if (state.marketConditions && state.marketConditions.housingCrisis) {
-                factorDetails += `<div class="factor">• Housing Crisis: +40% value</div>`;
+                factorDetails += `<div class="factor">• Housing Crisis: +5% value</div>`;
             }
         }
         

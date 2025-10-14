@@ -11,7 +11,7 @@ This document describes all core mechanics implemented in the backend simulation
   - Each cell is a Tile with:
     - id: `${row}-${col}`
     - ownerId: `null` (unowned), `'natural'` (city), or a playerId
-    - type: `empty` | `home` | `store` | `workplace`
+    - type: `empty` | `home` | `store` | `workplace` | `apartment`
     - value: current purchase price (dynamic)
     - baseValue: nominal baseline before multipliers
     - level: upgrade level (0+)
@@ -23,14 +23,20 @@ This document describes all core mechanics implemented in the backend simulation
       - dailyCustomers, dailyProfit (stores)
       - dailyRentCollected (homes)
       - dailyMaintenancePaid (homes)
-    - earnHistory: last 7 days’ net earnings used for analytics and dynamic value
+    - earnHistory: last 7 days' net earnings used for analytics and dynamic value
     - heatmapValue, lastValueUpdate: dynamic value multipliers
+    - Apartment-specific fields:
+      - units: current number of occupied units
+      - maxUnits: maximum units for current level
+      - unitRents: array of rent amounts for each unit
+      - unitOccupants: array of citizenIds occupying each unit
 
 - Default costs
   - empty: $50
   - home: $100 (rent defaults to $10)
   - store: $300 (operates with `markup`, op. cost $5/day)
   - workplace: $750
+  - apartment: $2500 (base cost, rent handled per unit)
 
 - Ownership
   - City-owned tiles (`ownerId: 'natural'`) are operational (earnings/rent flow to no one) and purchasable by players for current `value`.
@@ -39,8 +45,8 @@ This document describes all core mechanics implemented in the backend simulation
 
 ### Citizens
 
-- Population: 30 citizens
-- State per citizen: `{ id, dailyAllowance, homeTileId, stayedThisDay }`
+- Population: 30 citizens (for 10×10 grid)
+- State per citizen: `{ id, dailyAllowance, homeTileId, stayedThisDay, dailySpent }`
 - Allowance rules (evaluated daily):
   - If housed and not evicted during the day:
     - Base increase: +$1 (capped at $50)
@@ -101,16 +107,27 @@ Scheduling: When no event is active and the day reaches `nextEventDay`, a new ev
    - Reset per-tile metrics:
      - stores: `dailyCustomers = 0`, `dailyProfit = 0`
      - homes: `dailyRentCollected = 0`, `dailyMaintenancePaid = 0`
-   - **Job assignment phase**: Assign housed citizens to workplace job slots based on capacity and proximity
 
-2) Citizen processing
+2) **Homeless housing assignment** (priority phase)
+   - Process homeless citizens FIRST to give them priority for vacant homes
+   - Each homeless citizen searches for the best affordable home:
+     - Score = `homeQuality − rent + nearbyStoreScore`
+       - quality = `level × 10`
+       - Nearby store score: within radius ≤3, higher level and closer increase score
+     - If found, occupy the best-scoring home (reset allowance to minimum)
+
+3) **Job assignment phase**
+   - Assign housed citizens to workplace job slots based on capacity and proximity
+   - Citizens are assigned to the closest available workplace within range (level ≤3: 2-tile radius, level >3: 3-tile radius)
+
+4) **Housed citizen processing**
    - Allowance update per rules above (with workplace employment bonuses if assigned)
    - Rent payment (if housed):
      - Monopoly multipliers (see below)
      - Market & events modifiers:
        - Housing crisis: +10% rent
        - Recession: +20% rent
-     - If citizen has enough `cash`, pay owner and record earnings; else evict (clear `homeTileId` and home’s `occupiedBy`)
+     - If citizen has enough `cash`, pay owner and record earnings; else evict (clear `homeTileId` and home's `occupiedBy`)
 
    - Shopping (if cash remains):
      - Candidate stores: within Manhattan radius ≤3, not closed, under capacity
@@ -122,14 +139,7 @@ Scheduling: When no event is active and the day reaches `nextEventDay`, a new ev
        - Retail drought: ×1.2
      - Owner cash increases by computed profit; store metrics recorded
 
-3) Housing assignment (end-of-day)
-   - Each homeless citizen searches for the best affordable home:
-     - Score = `homeQuality − rent + nearbyStoreScore`
-       - quality = `level × 10`
-       - Nearby store score: within radius ≤3, higher level and closer increase score
-     - If found, occupy the best-scoring home
-
-4) Operating costs and closures
+5) **Operating costs and closures**
    - Home maintenance: group-based pricing system
      - Homes are grouped by contiguous adjacency (4-directional) for same owner
      - Each group costs: $5 (base) + $1 × (group_size - 1)
@@ -140,13 +150,13 @@ Scheduling: When no event is active and the day reaches `nextEventDay`, a new ev
      - If `dailyProfit` ≥ $5, cost is paid (recorded as `storeCosts`); else `missedRentStreak += 1`
      - After 3 missed days, the store closes (`closed = true`)
 
-5) Analytics & leaderboard
+6) **Analytics & leaderboard**
    - Per-tile `earnHistory` updated (net per day)
    - Player `dailyEarnings[playerId] = rent + storeProfit − storeCosts − homeCosts`
-   - Leaderboard = top 20 by net worth (`cash + sum(values of owned tiles)`)
+   - Leaderboard = top 20 by net worth (`cash + sum(values of owned tiles) + city hall contributions`)
    - Market conditions recomputed; heatmap and tile values updated; monopoly visuals recomputed
 
-6) Broadcast
+7) **Broadcast**
    - Emits `gameStateUpdate` (complete state) to clients
 
 ---
@@ -197,6 +207,105 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 
 ---
 
+### Apartment System
+
+- **Type**: `apartment`
+- **Build Cost**: $2500 (base cost)
+- **Upgradeable**: Yes (Level 1-5)
+- **Unit-based housing**: Each apartment provides multiple housing units
+
+**Level Progression:**
+
+| Level | Max Units | Daily Maintenance | Upgrade Cost |
+|-------|-----------|------------------|--------------|
+| 1     | 2 units   | $35 ($15 base + $20) | $2500 (build) |
+| 2     | 3 units   | $55 ($15 base + $40) | 80% of assessed value |
+| 3     | 4 units   | $75 ($15 base + $60) | 80% of assessed value |
+| 4     | 5 units   | $95 ($15 base + $80) | 80% of assessed value |
+| 5     | 6 units   | $115 ($15 base + $100) | 80% of assessed value |
+
+**Key Features:**
+- Each unit can be rented individually with separate rent amounts
+- Citizens occupy specific units within the apartment
+- Each upgrade adds 1 additional unit capacity
+- Fixed maintenance costs per level (doesn't benefit from home grouping system)
+- Units are occupied/evicted individually
+
+---
+
+### Marketplace System
+
+- **Property Listing**: Players can list owned properties for sale to other players
+  - Set asking price when listing (minimum $1)
+  - Listed properties show in marketplace for other players to browse
+  - Players cannot buy their own listed properties
+
+- **Property Purchase**: Players can buy listed properties from other players
+  - Pay the asking price to the seller
+  - Ownership transfers immediately
+  - Any occupants are evicted and become homeless (reset to minimum allowance)
+
+- **Unlisting**: Players can remove their properties from the marketplace at any time
+
+- **Market Dynamics**: Properties bought through marketplace bypass normal purchase mechanics and go directly to the new owner
+
+---
+
+### Civic Standing System
+
+- **Earning Civic Standing**: Players gain civic standing through:
+  - City Hall contributions: 1 point per $100 contributed
+  - City Hall foundation: +50 points for initial dedication
+
+- **Benefits**: Higher civic standing provides:
+  - Upgrade cost discounts:
+    - 100+ standing: 5% discount on upgrades
+    - 500+ standing: 10% discount on upgrades
+
+- **Display**: Civic standing is shown in player information and leaderboards
+
+---
+
+### City Hall System
+
+- **Foundation**: Players can dedicate empty land to start City Hall construction
+  - Cost: $1000 (foundation cost)
+  - Grants +50 civic standing to founder
+  - Converts tile to city-owned property
+
+- **Construction Tiers**: City Hall progresses through 5 tiers by community contributions:
+
+| Tier | Name                     | Monetary Goal | New / Total Citizens |
+|------|--------------------------|---------------|-----------|----------|
+| 1    | Lay Foundations          | $10,000       |    +5     |    35    |
+| 2    | Raise Framing            | $25,000       |    +7     |    42    |
+| 3    | Install Infrastructure   | $60,000       |    +8     |    50    |
+| 4    | Grand Inauguration       | $150,000      |    +10    |    60    |
+| 5    | Metropolis Project       | $400,000      |    +10    |    70    |
+
+- **Contributions**: Any player can contribute funds to City Hall construction
+  - Contributors earn civic standing (1 point per $100)
+  - Contributions count toward net worth in leaderboards
+
+- **Benefits**: Each tier increases the citizen population cap, allowing for more economic activity
+
+---
+
+### Tutorial System
+
+- **Activation**: Players can start a tutorial mode in single-player tutorial rooms
+- **Step-by-step guidance**: Interactive tutorial with highlighted UI elements and guidance text
+- **Mechanics taught**:
+  1. Buying a store and understanding cash management
+  2. Buying empty land and building homes
+  3. Dedicating land for City Hall construction
+  4. Tutorial completion and transition to multiplayer
+
+- **Restrictions**: Tutorial mode limits certain actions and highlights specific elements to guide learning
+- **Completion**: Tutorial can be completed or players can continue playing in tutorial mode for practice
+
+---
+
 ### Player Economy
 
 - Buying tiles
@@ -205,7 +314,7 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 
 - Building
   - On owned `empty` tiles:
-    - `home` ($100), `store` ($300), `workplace` ($750)
+    - `home` ($100), `store` ($300), `workplace` ($750), `apartment` ($2500)
   - Sets level to 1 and initializes type-specific fields
 
 - Upgrading
@@ -214,15 +323,20 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
     - Homes & Stores: 80% of current `value`
     - Apartments: 80% of assessed value (minimum thresholds per level)
     - Workplaces: Fixed exponential costs ($1k, $2k, $4k, $8k for levels 2-5)
+  - Civic standing discounts:
+    - 100+ civic standing: 5% discount on all upgrade costs
+    - 500+ civic standing: 10% discount on all upgrade costs
   - Effects:
     - `level += 1`
     - `value *= 1.5` (homes, stores)
     - For homes: `rent *= 1.3`
+    - For apartments: +1 unit capacity, +$20 daily maintenance
     - For workplaces: +1 job slot capacity, +$10 allowance cap
 
 - Pricing controls
   - Homes: set `rent` (≥ $10)
   - Stores: set `markup` (0–100%)
+  - Apartments: set `unitRents` for each unit individually (≥ $10 per unit)
 
 - Store closures
   - Closed stores can be reopened for 25% of `value`
@@ -230,9 +344,9 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 ### Property Demolition and Sale
 
 - Building Demolition
-  - Any building (home, store, workplace) can be demolished for free
+  - Any building (home, store, workplace, apartment) can be demolished for free
   - Demolition returns no money but converts the building to empty land
-  - Occupants are evicted and become homeless
+  - Occupants are evicted and become homeless (apartment units are cleared individually)
   
 - Tile Sale to Bank
   - Only empty tiles can be sold to the bank
@@ -254,7 +368,7 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 ### Initialization Details
 
 - Grid and heatmap created with base defaults
-- 20 `home` and 5 `store` tiles randomly placed as city-owned (`'natural'`); stores default `markup = 20%`
+- 20 `home` and 5 `store` tiles randomly placed as city-owned (`'natural'`); stores default `markup = 20%` (apartments are not pre-placed, only built by players)
 - Citizens created and pre-placed into the cheapest available homes
 - First global event scheduled randomly for day 10–15
 

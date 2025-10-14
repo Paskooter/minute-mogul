@@ -78,11 +78,18 @@
         .tutorial-banner {
             background: linear-gradient(135deg, rgba(102, 126, 234, 0.1) 0%, rgba(118, 75, 162, 0.1) 100%);
             border-bottom: 1px solid rgba(102, 126, 234, 0.3);
-            padding: 12px 20px;
+            padding: 15px 20px;
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 15px;
+            flex-wrap: wrap;
+        }
+
+        .tutorial-banner-buttons {
+            display: flex;
+            align-items: center;
+            gap: 10px;
             flex-wrap: wrap;
         }
 
@@ -339,8 +346,14 @@
             }
 
             .tutorial-banner {
-                padding: 10px 15px;
+                padding: 12px 15px;
                 gap: 10px;
+                flex-direction: column;
+            }
+
+            .tutorial-banner-buttons {
+                justify-content: center;
+                gap: 8px;
             }
 
             .tutorial-banner-text {
@@ -363,10 +376,16 @@
 
     <!-- Tutorial Banner -->
     <div class="tutorial-banner">
-        <span class="tutorial-banner-text">🎓 New to Minute Mogul? Learn the basics with our interactive tutorial</span>
-        <button type="button" class="tutorial-banner-btn" id="start-tutorial-btn">
-            Start Tutorial
-        </button>
+        <span class="tutorial-banner-text">🎓 New to Minute Mogul? Learn the basics with our</span>
+        <div class="tutorial-banner-buttons">
+            <button type="button" class="tutorial-banner-btn" onclick="window.open('/handbook.html', '_blank')">
+                📚 Handbook
+            </button>
+            <span class="tutorial-banner-text">and</span>
+            <button type="button" class="tutorial-banner-btn" id="start-tutorial-btn">
+                🎮 Interactive Tutorial
+            </button>
+        </div>
     </div>
 
     <div class="main-container">

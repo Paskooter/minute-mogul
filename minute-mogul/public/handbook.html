@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minute Mogul Handbook - Complete Game Guide</title>
+
+    <style>
+        :root {
+            --primary-bg: #1a1a1a;
+            --secondary-bg: #2a2a2a;
+            --card-bg: #333333;
+            --accent-color: #4a9eff;
+            --accent-hover: #3a8eef;
+            --text-primary: #ffffff;
+            --text-secondary: #cccccc;
+            --text-muted: #888888;
+            --border-color: #444444;
+            --success-color: #28a745;
+            --warning-color: #ffc107;
+            --error-color: #dc3545;
+            --info-color: #17a2b8;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, var(--primary-bg) 0%, #0a0a0a 100%);
+            color: var(--text-primary);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .header {
+            background: var(--secondary-bg);
+            padding: 30px 20px;
+            text-align: center;
+            border-bottom: 2px solid var(--border-color);
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+        }
+
+        .header h1 {
+            font-size: 2.8em;
+            margin-bottom: 10px;
+            background: linear-gradient(45deg, var(--accent-color), #ff6b6b);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .header p {
+            color: var(--text-secondary);
+            font-size: 1.2em;
+            max-width: 600px;
+            margin: 0 auto;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 30px 20px;
+        }
+
+        .handbook-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+            gap: 25px;
+            margin-bottom: 40px;
+        }
+
+        .handbook-card {
+            background: var(--card-bg);
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            border: 1px solid var(--border-color);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .handbook-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+        }
+
+        .card-icon {
+            font-size: 2.5em;
+            margin-bottom: 15px;
+            display: block;
+            text-align: center;
+        }
+
+        .card-title {
+            font-size: 1.4em;
+            margin-bottom: 15px;
+            color: var(--accent-color);
+            border-bottom: 2px solid var(--accent-color);
+            padding-bottom: 8px;
+        }
+
+        .card-content {
+            color: var(--text-secondary);
+        }
+
+        .card-content h3 {
+            color: var(--text-primary);
+            margin: 15px 0 8px 0;
+            font-size: 1.1em;
+        }
+
+        .card-content ul, .card-content ol {
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+
+        .card-content li {
+            margin: 5px 0;
+        }
+
+        .highlight-box {
+            background: rgba(74, 158, 255, 0.1);
+            border-left: 4px solid var(--accent-color);
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 0 8px 8px 0;
+        }
+
+        .tip-box {
+            background: rgba(40, 167, 69, 0.1);
+            border-left: 4px solid var(--success-color);
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 0 8px 8px 0;
+        }
+
+        .warning-box {
+            background: rgba(255, 193, 7, 0.1);
+            border-left: 4px solid var(--warning-color);
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 0 8px 8px 0;
+        }
+
+        .stats-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 15px 0;
+        }
+
+        .stats-table th,
+        .stats-table td {
+            padding: 8px 12px;
+            text-align: left;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .stats-table th {
+            background: var(--secondary-bg);
+            color: var(--accent-color);
+            font-weight: 600;
+        }
+
+        .stats-table tr:nth-child(even) {
+            background: rgba(255,255,255,0.02);
+        }
+
+        .footer {
+            background: var(--secondary-bg);
+            padding: 30px 20px;
+            text-align: center;
+            border-top: 1px solid var(--border-color);
+            margin-top: 40px;
+        }
+
+        .footer p {
+            color: var(--text-muted);
+        }
+
+        .footer a {
+            color: var(--accent-color);
+            text-decoration: none;
+        }
+
+        .footer a:hover {
+            text-decoration: underline;
+        }
+
+        .nav-links {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .nav-link {
+            color: var(--accent-color);
+            text-decoration: none;
+            padding: 8px 16px;
+            border: 1px solid var(--accent-color);
+            border-radius: 6px;
+            transition: all 0.3s ease;
+        }
+
+        .nav-link:hover {
+            background: var(--accent-color);
+            color: white;
+        }
+
+        @media (max-width: 768px) {
+            .header h1 {
+                font-size: 2.2em;
+            }
+
+            .header p {
+                font-size: 1em;
+            }
+
+            .handbook-grid {
+                grid-template-columns: 1fr;
+                gap: 20px;
+            }
+
+            .container {
+                padding: 20px 15px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📚 Minute Mogul Handbook</h1>
+        <p>Your complete guide to mastering the art of property empire building</p>
+    </div>
+
+    <div class="container">
+        <div class="nav-links">
+            <a href="/" class="nav-link">← Back to Lobby</a>
+            <a href="#quick-start" class="nav-link">🚀 Quick Start</a>
+            <a href="#buildings" class="nav-link">🏗️ Buildings</a>
+            <a href="#citizens" class="nav-link">👥 Citizens</a>
+            <a href="#events" class="nav-link">🎲 Events</a>
+            <a href="#strategies" class="nav-link">🏆 Strategies</a>
+        </div>
+
+        <div class="handbook-grid">
+            <!-- Game Overview -->
+            <div class="handbook-card">
+                <span class="card-icon">🎯</span>
+                <h2 class="card-title">Game Overview</h2>
+                <div class="card-content">
+                    <p><strong>Minute Mogul</strong> is a real-time multiplayer economic simulation game where you compete to build the most profitable property empire.</p>
+
+                    <h3>Victory Conditions</h3>
+                    <p>Your net worth includes:</p>
+                    <ul>
+                        <li>💰 Cash in your account</li>
+                        <li>🏠 Value of all owned properties</li>
+                        <li>🏛️ Contributions to City Hall</li>
+                    </ul>
+
+                    <h3>Game Length</h3>
+                    <ul>
+                        <li><strong>Timed Games:</strong> 15-120 days (15 minutes to 2 hours)</li>
+                        <li><strong>Free Play:</strong> Unlimited until players decide to end</li>
+                    </ul>
+
+                    <div class="highlight-box">
+                        <strong>Pro Tip:</strong> The game runs in real-time! Every minute represents one day in the game world.
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Start Guide -->
+            <div class="handbook-card" id="quick-start">
+                <span class="card-icon">🚀</span>
+                <h2 class="card-title">Quick Start Guide</h2>
+                <div class="card-content">
+                    <h3>1. Join or Create a Game</h3>
+                    <ul>
+                        <li>Choose a room from the lobby or create your own</li>
+                        <li>Set game duration and player count</li>
+                        <li>Pick your color and display name</li>
+                    </ul>
+
+                    <h3>2. Buy Property</h3>
+                    <ul>
+                        <li>Click on empty land (white tiles) or city buildings (gray tiles)</li>
+                        <li>Start with cheap land in developing areas</li>
+                        <li>Property values change based on location and economy</li>
+                    </ul>
+
+                    <h3>3. Build and Manage</h3>
+                    <ul>
+                        <li><strong>Homes:</strong> Provide housing for citizens (rent income)</li>
+                        <li><strong>Stores:</strong> Sell goods to citizens (profit from shopping)</li>
+                        <li><strong>Workplaces:</strong> Create jobs (boost citizen income)</li>
+                        <li><strong>Apartments:</strong> Multi-unit housing (more rent potential)</li>
+                    </ul>
+
+                    <h3>4. Set Prices</h3>
+                    <ul>
+                        <li><strong>Homes/Apartments:</strong> Set rent (minimum $10)</li>
+                        <li><strong>Stores:</strong> Set markup (0-100% profit margin)</li>
+                    </ul>
+
+                    <div class="tip-box">
+                        <strong>Remember:</strong> Happy citizens with good jobs and affordable housing will spend more money in your stores!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Building Types -->
+            <div class="handbook-card" id="buildings">
+                <span class="card-icon">🏗️</span>
+                <h2 class="card-title">Building Guide</h2>
+                <div class="card-content">
+                    <h3>🏠 Homes ($100)</h3>
+                    <ul>
+                        <li>Provide housing for 1 citizen</li>
+                        <li>Generate daily rent income</li>
+                        <li>Can be upgraded 5 levels</li>
+                        <li>Maintenance: $5/day per home</li>
+                    </ul>
+
+                    <h3>🏪 Stores ($300)</h3>
+                    <ul>
+                        <li>Sell goods to nearby citizens</li>
+                        <li>Profit from citizen shopping</li>
+                        <li>Capacity: 2-12 customers per day (based on level)</li>
+                        <li>Maintenance: $5/day (or closes after 3 missed payments)</li>
+                    </ul>
+
+                    <h3>🏭 Workplaces ($750)</h3>
+                    <ul>
+                        <li>Create jobs for citizens</li>
+                        <li>Increase citizen daily allowance</li>
+                        <li>Job slots: 4-8 (based on level)</li>
+                        <li>No direct income, but boosts overall economy</li>
+                    </ul>
+
+                    <h3>🏢 Apartments ($2500)</h3>
+                    <ul>
+                        <li>Multi-unit housing (2-6 units)</li>
+                        <li>Set individual rent per unit</li>
+                        <li>Fixed maintenance costs per level</li>
+                        <li>Don't benefit from home grouping discounts</li>
+                    </ul>
+
+                    <div class="highlight-box">
+                        <strong>Building Strategy:</strong> Mix different building types in neighborhoods for maximum efficiency!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Citizens -->
+            <div class="handbook-card" id="citizens">
+                <span class="card-icon">👥</span>
+                <h2 class="card-title">Citizen Behavior</h2>
+                <div class="card-content">
+                    <p>Citizens are AI characters that drive your city's economy. There are 30 citizens in a standard 10×10 game.</p>
+
+                    <h3>Daily Citizen Cycle</h3>
+                    <ol>
+                        <li><strong>Allowance Update:</strong> Citizens earn daily money ($20-50 base)</li>
+                        <li><strong>Shopping:</strong> Visit up to 3 nearby stores</li>
+                        <li><strong>Rent Payment:</strong> Pay rent for housing (if they can afford it)</li>
+                        <li><strong>Housing Search:</strong> Homeless citizens look for new homes</li>
+                    </ol>
+
+                    <h3>Citizen Needs</h3>
+                    <ul>
+                        <li><strong>Affordable Housing:</strong> Rent must be ≤ their daily allowance</li>
+                        <li><strong>Shopping Options:</strong> Prefer stores within 3 tiles</li>
+                        <li><strong>Job Opportunities:</strong> Workplaces boost their spending power</li>
+                    </ul>
+
+                    <h3>Workplace Benefits</h3>
+                    <table class="stats-table">
+                        <thead>
+                            <tr>
+                                <th>Level</th>
+                                <th>Job Slots</th>
+                                <th>Allowance Cap</th>
+                                <!--<th>Daily Increase</th>-->
+                                <th>Upgrade Cost</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>1</td><td>4</td><td>$60</td> <!--<td>+$2</td>--> <td>$750</td></tr>
+                            <tr><td>2</td><td>5</td><td>$70</td> <!--<td>+$2</td>--> <td>$1,000</td></tr>
+                            <tr><td>3</td><td>6</td><td>$80</td> <!--<td>+$2</td>--> <td>$2,000</td></tr>
+                            <tr><td>4</td><td>7</td><td>$90</td> <!--<td>+$2</td>--> <td>$4,000</td></tr>
+                            <tr><td>5</td><td>8</td><td>$100</td> <!--<td>+$2</td>--> <td>$8,000</td></tr>
+                        </tbody>
+                    </table>
+
+                    <div class="tip-box">
+                        <strong>Key Insight:</strong> Employed citizens have higher allowances and spend more money!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Events -->
+            <div class="handbook-card" id="events">
+                <span class="card-icon">🎲</span>
+                <h2 class="card-title">Game Events</h2>
+                <div class="card-content">
+                    <p>Random events occur every 10-15 days and last 3-5 days, creating opportunities and challenges.</p>
+
+                    <h3>💰 Economic Boom (3 days)</h3>
+                    <ul>
+                        <li>Citizens gain +$10 temporary spending money</li>
+                        <li>Great time to maximize store profits</li>
+                        <li>Doesn't permanently increase citizen allowances</li>
+                    </ul>
+
+                    <h3>😟 Recession (3 days)</h3>
+                    <ul>
+                        <li>Citizen base allowance reduced by $5</li>
+                        <li>Rent becomes 20% more expensive for citizens</li>
+                        <li>Focus on affordable housing during this time</li>
+                    </ul>
+
+                    <h3>⭐ Gentrification Hotspot (5 days)</h3>
+                    <ul>
+                        <li>Random 2×2 area becomes highly profitable</li>
+                        <li>Stores in the hotspot earn 50% more profit</li>
+                        <li>Property values in the area increase rapidly</li>
+                    </ul>
+
+                    <h3>💸 Tax Day (1 day)</h3>
+                    <ul>
+                        <li>All players pay 5% tax on their current cash</li>
+                        <li>Encourages spending money before tax day</li>
+                        <li>Tax payments are tracked as daily costs</li>
+                    </ul>
+
+                    <div class="warning-box">
+                        <strong>Event Strategy:</strong> Events create temporary advantages - position your properties to benefit from them!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Monopoly System -->
+            <div class="handbook-card">
+                <span class="card-icon">👑</span>
+                <h2 class="card-title">Monopoly Bonuses</h2>
+                <div class="card-content">
+                    <p>Owning multiple connected properties gives you monopoly bonuses that increase your income.</p>
+
+                    <h3>Bonus Types</h3>
+                    <ul>
+                        <li><strong>Adjacency (5%):</strong> Any neighboring property of same owner</li>
+                        <li><strong>Row Control (25%):</strong> Own entire row of tiles</li>
+                        <li><strong>Column Control (25%):</strong> Own entire column of tiles</li>
+                        <li><strong>Block Control (40%):</strong> Own any 2×2 block of tiles</li>
+                    </ul>
+
+                    <h3>How Bonuses Work</h3>
+                    <ul>
+                        <li>Applied to rent income from homes</li>
+                        <li>Applied to profit from stores</li>
+                        <li>Stack multiplicatively (can combine multiple bonuses)</li>
+                        <li>Visual indicators show active bonuses on the grid</li>
+                    </ul>
+
+                    <div class="highlight-box">
+                        <strong>Monopoly Strategy:</strong> Build connected neighborhoods rather than scattered individual properties for maximum bonuses!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Market Conditions -->
+            <div class="handbook-card">
+                <span class="card-icon">📊</span>
+                <h2 class="card-title">Market Conditions</h2>
+                <div class="card-content">
+                    <p>The game tracks supply and demand to create dynamic market conditions that affect property values and gameplay.</p>
+
+                    <h3>🏠 Housing Crisis</h3>
+                    <ul>
+                        <li>Triggers when >30% of citizens are homeless</li>
+                        <li>Increases rent income by 10%</li>
+                        <li>Boosts empty land values (development opportunity)</li>
+                    </ul>
+
+                    <h3>🏪 Retail Drought</h3>
+                    <ul>
+                        <li>Triggers when >8 citizens per open store</li>
+                        <li>Increases store profits by 20%</li>
+                        <li>Great time to build or upgrade stores</li>
+                    </ul>
+
+                    <h3>Property Value System</h3>
+                    <ul>
+                        <li>Values change based on location, level, and performance</li>
+                        <li>Successful properties increase nearby land values</li>
+                        <li>Failed properties (closed stores) decrease area values</li>
+                        <li>Market conditions influence value calculations</li>
+                    </ul>
+
+                    <div class="tip-box">
+                        <strong>Market Wisdom:</strong> Buy low during downturns and sell high during booms!
+                    </div>
+                </div>
+            </div>
+
+            <!-- City Hall -->
+            <div class="handbook-card">
+                <span class="card-icon">🏛️</span>
+                <h2 class="card-title">City Hall System</h2>
+                <div class="card-content">
+                    <p>City Hall is a community project that benefits all players as it grows through collective contributions.</p>
+
+                    <h3>Foundation</h3>
+                    <ul>
+                        <li>Any player can dedicate empty land for $1000</li>
+                        <li>Founder gains +50 civic standing</li>
+                        <li>Converts tile to city-owned property</li>
+                    </ul>
+
+                    <h3>Construction Tiers</h3>
+                    <table class="stats-table">
+                        <thead>
+                            <tr>
+                                <th>Tier</th>
+                                <!--<th>Name</th>-->
+                                <th>Goal</th>
+                                <th>New Citizens</th>
+                                <th>Total Citizens</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>1</td> <!--<td>Lay Foundations</td>--> <td>$4,000</td><td>+5</td><td>35</td></tr>
+                            <tr><td>2</td> <!--<td>Raise Framing</td>--> <td>$10,000</td><td>+7</td><td>42</td></tr>
+                            <tr><td>3</td> <!--<td>Install Infrastructure</td>--> <td>$25,000</td><td>+8</td><td>50</td></tr>
+                            <tr><td>4</td> <!--<td>Grand Inauguration</td>--> <td>$60,000</td><td>+10</td><td>60</td></tr>
+                            <tr><td>5</td> <!--<td>Metropolis Project</td>--> <td>$150,000</td><td>+10</td><td>70</td></tr>
+                        </tbody>
+                    </table>
+
+                    <h3>Benefits</h3>
+                    <ul>
+                        <li>Contributors earn civic standing (1 point per $100)</li>
+                        <li>Contributions count toward net worth</li>
+                        <li>Larger population = more economic activity</li>
+                    </ul>
+
+                    <div class="highlight-box">
+                        <strong>Community Power:</strong> City Hall creates a virtuous cycle - more citizens = more spending = more profits for everyone!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Marketplace -->
+            <div class="handbook-card">
+                <span class="card-icon">🏪</span>
+                <h2 class="card-title">Marketplace</h2>
+                <div class="card-content">
+                    <p>Buy and sell properties with other players to optimize your portfolio.</p>
+
+                    <h3>Listing Properties</h3>
+                    <ul>
+                        <li>Set any price ≥ $1 for your properties</li>
+                        <li>Listed properties are visible to all players</li>
+                        <li>You cannot buy your own listings</li>
+                    </ul>
+
+                    <h3>Buying from Marketplace</h3>
+                    <ul>
+                        <li>Browse and purchase other players' properties</li>
+                        <li>Pay the asking price directly to the seller</li>
+                        <li>Occupants are evicted (become homeless)</li>
+                        <li>Immediate ownership transfer</li>
+                    </ul>
+
+                    <h3>Market Strategy</h3>
+                    <ul>
+                        <li>List overvalued properties during booms</li>
+                        <li>Buy undervalued properties from struggling players</li>
+                        <li>Use marketplace for quick portfolio adjustments</li>
+                    </ul>
+
+                    <div class="tip-box">
+                        <strong>Trading Wisdom:</strong> The marketplace lets you acquire strategic properties that complement your existing holdings!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Advanced Strategies -->
+            <div class="handbook-card" id="strategies">
+                <span class="card-icon">🏆</span>
+                <h2 class="card-title">Advanced Strategies</h2>
+                <div class="card-content">
+                    <h3>🏘️ Neighborhood Planning</h3>
+                    <ul>
+                        <li>Build connected groups of homes for monopoly bonuses</li>
+                        <li>Mix homes and stores for mutual benefits</li>
+                        <li>Place workplaces near residential areas</li>
+                        <li>Create apartment complexes for dense housing</li>
+                    </ul>
+
+                    <h3>💰 Economic Timing</h3>
+                    <ul>
+                        <li>Save cash for market opportunities</li>
+                        <li>Buy during recessions, sell during booms</li>
+                        <li>Invest in City Hall for long-term growth</li>
+                        <li>Diversify income sources (rent + stores + marketplace)</li>
+                    </ul>
+
+                    <h3>📈 Property Management</h3>
+                    <ul>
+                        <li>Set competitive rent prices to attract citizens</li>
+                        <li>Upgrade high-performing properties first</li>
+                        <li>Monitor store performance and adjust markup</li>
+                        <li>Replace underperforming properties</li>
+                    </ul>
+
+                    <h3>🤝 Social Dynamics</h3>
+                    <ul>
+                        <li>Cooperate on City Hall for mutual benefits</li>
+                        <li>Use marketplace for fair trades</li>
+                        <li>Share strategies in chat (but keep some secrets!)</li>
+                        <li>Balance competition with community building</li>
+                    </ul>
+
+                    <div class="warning-box">
+                        <strong>Strategic Mindset:</strong> Think long-term! A good location with monopoly bonuses will outperform scattered high-value properties.
+                    </div>
+                </div>
+            </div>
+
+            <!-- Maintenance & Costs -->
+            <div class="handbook-card">
+                <span class="card-icon">💸</span>
+                <h2 class="card-title">Maintenance & Costs</h2>
+                <div class="card-content">
+                    <h3>Home Maintenance</h3>
+                    <ul>
+                        <li><strong>Individual Homes:</strong> $5/day each</li>
+                        <li><strong>Connected Groups:</strong> $5 + $1 per additional home</li>
+                        <li><strong>Apartments:</strong> Fixed cost per level (no grouping discount)</li>
+                    </ul>
+
+                    <h3>Store Operating Costs</h3>
+                    <ul>
+                        <li>$5/day rent to the city</li>
+                        <li>Must earn ≥ $5 profit or face closure</li>
+                        <li>3 missed payments = store closes</li>
+                        <li>Reopening cost: 25% of property value</li>
+                    </ul>
+
+                    <h3>Strategic Cost Management</h3>
+                    <ul>
+                        <li>Build connected neighborhoods to reduce home costs</li>
+                        <li>Monitor store profitability closely</li>
+                        <li>Balance rent prices with occupancy rates</li>
+                        <li>Consider selling unprofitable properties</li>
+                    </ul>
+
+                    <div class="tip-box">
+                        <strong>Cost Efficiency:</strong> Connected properties aren't just about bonuses - they also save you money on maintenance!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Civic Standing -->
+            <div class="handbook-card">
+                <span class="card-icon">🏅</span>
+                <h2 class="card-title">Civic Standing</h2>
+                <div class="card-content">
+                    <p>Your reputation in the city affects your business opportunities and costs.</p>
+
+                    <h3>Earning Civic Standing</h3>
+                    <ul>
+                        <li><strong>City Hall Foundation:</strong> +50 points (first contributor)</li>
+                        <li><strong>City Hall Contributions:</strong> 1 point per $100 contributed</li>
+                        <li><strong>Community Impact:</strong> Building in underserved areas</li>
+                    </ul>
+
+                    <h3>Benefits</h3>
+                    <ul>
+                        <li><strong>Upgrade Discounts:</strong></li>
+                        <li>• 100+ standing: 5% discount on all upgrades</li>
+                        <li>• 500+ standing: 10% discount on all upgrades</li>
+                    </ul>
+
+                    <h3>Strategic Value</h3>
+                    <ul>
+                        <li>Invest early in City Hall for maximum return</li>
+                        <li>Use standing discounts for competitive advantages</li>
+                        <li>High standing players get better upgrade economics</li>
+                    </ul>
+
+                    <div class="highlight-box">
+                        <strong>Reputation Matters:</strong> Civic standing creates a compounding advantage - contribute early and often for long-term benefits!
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <p>&copy; 2025 Minute Mogul. Questions? Join <a href="https://discord.gg/VstwhpdUxd" target="_blank">our Discord community</a> for tips and discussion!</p>
+        </div>
+    </div>
+</body>
+</html>

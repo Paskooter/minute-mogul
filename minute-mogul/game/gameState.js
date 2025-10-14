@@ -31,11 +31,11 @@ function calculateResourceCounts(gridSize) {
 
 // City Hall constants
 const CITY_HALL_TIERS = [
-	{ id: 1, name: 'Lay Foundations', goal: 10000, citizenIncrease: 5 },
-	{ id: 2, name: 'Raise Framing', goal: 25000, citizenIncrease: 7 },
-	{ id: 3, name: 'Install Infrastructure', goal: 60000, citizenIncrease: 8 },
-	{ id: 4, name: 'Grand Inauguration', goal: 150000, citizenIncrease: 10 },
-	{ id: 5, name: 'Metropolis Project', goal: 400000, citizenIncrease: 10 },
+	{ id: 1, name: 'Lay Foundations', goal: 4000, citizenIncrease: 5 },
+	{ id: 2, name: 'Raise Framing', goal: 10000, citizenIncrease: 7 },
+	{ id: 3, name: 'Install Infrastructure', goal: 25000, citizenIncrease: 8 },
+	{ id: 4, name: 'Grand Inauguration', goal: 60000, citizenIncrease: 10 },
+	{ id: 5, name: 'Metropolis Project', goal: 150000, citizenIncrease: 10 },
 ];
 const CITY_HALL_FOUNDATION_COST = 1000;
 
@@ -203,6 +203,9 @@ function createEmptyGrid(gridSize) {
 				maxUnits: 0, // Maximum units for current level
 				unitRents: [], // Array of rent amounts for each unit
 				unitOccupants: [], // Array of citizenIds occupying each unit
+				// Building lifecycle tracking
+				builtDay: null, // Day the building was constructed
+				lastUpgradedDay: null, // Day the building was last upgraded
 			});
 		}
 		grid.push(row);
@@ -259,6 +262,11 @@ function placeTilesRandomly(grid, gridSize, count, type) {
 			// Auto-list city-owned properties for sale at market value
 			tile.isListed = true;
 			tile.askingPrice = tile.value;
+			
+			// City-owned buildings are pre-existing (not tracked for upgrade restrictions)
+			tile.builtDay = null;
+			tile.lastUpgradedDay = null;
+			
 			placed += 1;
 		}
 	}
@@ -493,7 +501,8 @@ function calculateTileValueMultiplier(tile, r, c, gameStateObj = null) {
 		
 		// Linear scaling: base multiplier 1.0 + (avgEarnings / 50)
 		// This means $50 daily profit = 2x value, $100 daily profit = 3x value, etc.
-		const profitMultiplier = 1.0 + Math.max(0, avgEarnings / 50);
+		// Don't count first $15 in avgEarnings
+		const profitMultiplier = 1.0 + Math.max(0, (avgEarnings - 15) / 50);
 		multiplier *= Math.min(5.0, profitMultiplier); // Cap at 5x multiplier for extreme cases
 		
 		// Penalty for losing money
@@ -602,7 +611,7 @@ function calculateTileValueMultiplier(tile, r, c, gameStateObj = null) {
 		
 		// Housing crisis makes empty land more valuable for development
 		if (state.marketConditions.housingCrisis) {
-			multiplier *= 1.4;
+			multiplier *= 1.05;
 		}
 		
 		// Exponential scarcity pricing: as empty tiles become less available, prices increase exponentially

@@ -95,6 +95,17 @@ class MinuteMogul3DRenderer {
         this.minZoom = 3;
         this.maxZoom = 20;
         
+        // Default camera position (isometric diagonal view)
+        this.defaultCameraRotation = Math.PI / 4; // 45 degrees
+        this.defaultCameraElevation = Math.PI / 3.5; // ~40 degrees
+        
+        // Bird's eye camera position
+        this.birdEyeCameraRotation = 2 * Math.PI / 4; // 135 - 15 = 120 deg (rotate 15 deg clockwise)
+        this.birdEyeCameraElevation = Math.PI / 2.1; // ~86 degrees (nearly straight down)
+        
+        // Camera view toggle state
+        this.isBirdEyeView = false;
+        
         // Camera movement speed
         this.cameraPanSpeed = 0.15; // Units per frame for WASD
         this.cameraRotationSpeed = 0.02; // Radians per frame
@@ -115,6 +126,10 @@ class MinuteMogul3DRenderer {
         this.lastTouchMidpoint = null; // Store midpoint for two-finger gestures
         this.lastTouchAngle = null; // Store angle between fingers for rotation (Google Maps style)
         this.touches = [];
+        
+        // Double-right-click detection
+        this.lastRightClickTime = 0;
+        this.doubleClickDelay = 300; // milliseconds
         
         // Hotspot effect system
         this.hotspotEffects = []; // Array of hotspot effect objects
@@ -568,6 +583,28 @@ class MinuteMogul3DRenderer {
         
         this.camera.position.set(x, y, z);
         this.camera.lookAt(this.cameraTarget);
+    }
+    
+    /**
+     * Toggle between bird's eye view and default isometric view
+     */
+    toggleCameraView() {
+        this.isBirdEyeView = !this.isBirdEyeView;
+        
+        // Center camera on grid
+        this.cameraTarget.set(this.gridSize / 2, 0, this.gridSize / 2);
+        
+        if (this.isBirdEyeView) {
+            // Switch to bird's eye view
+            this.cameraRotation = this.birdEyeCameraRotation;
+            this.cameraElevation = this.birdEyeCameraElevation;
+        } else {
+            // Switch to default isometric view
+            this.cameraRotation = this.defaultCameraRotation;
+            this.cameraElevation = this.defaultCameraElevation;
+        }
+        
+        this.updateCameraPosition();
     }
     
     /**
@@ -1707,7 +1744,20 @@ class MinuteMogul3DRenderer {
         if (event.button === 0) { // Left click - pan
             this.isDragging = true;
             this.isRotating = false;
-        } else if (event.button === 2) { // Right click - rotate
+        } else if (event.button === 2) { // Right click - rotate or toggle camera view
+            // Check for double-right-click
+            const currentTime = Date.now();
+            const timeSinceLastClick = currentTime - this.lastRightClickTime;
+            
+            if (timeSinceLastClick < this.doubleClickDelay) {
+                // Double-right-click detected - toggle camera view
+                this.toggleCameraView();
+                this.lastRightClickTime = 0; // Reset to prevent triple-click
+                event.preventDefault();
+                return;
+            }
+            
+            this.lastRightClickTime = currentTime;
             this.isDragging = false;
             this.isRotating = true;
             event.preventDefault(); // Prevent context menu

@@ -921,6 +921,21 @@ io.on('connection', (socket) => {
         // Initialize game state
         initializeGameState(room.gameState);
         
+        // Prime the economy: Run 3 silent day cycles to establish fair property values
+        // This gives the dynamic value system time to properly calibrate before players start
+        if (process.env.DEBUG === 'TRUE') console.log(`[GameStart] Room ${roomId} priming economy with 3 silent days...`);
+        const initialDay = room.gameState.day; // Save the starting day (should be 1)
+        
+        for (let i = 0; i < 3; i++) {
+            // Run a full day cycle without emitting to clients
+            processDayCycle(io, room.gameState, null, null); // Pass null for roomId to prevent broadcasting
+        }
+        
+        // Reset day counter to starting value so the game begins on day 1
+        room.gameState.day = initialDay;
+        
+        if (process.env.DEBUG === 'TRUE') console.log(`[GameStart] Room ${roomId} economy primed. Day counter reset to ${initialDay}. Property values have been established.`);
+        
         // Store the max days for the game loop to use
         room.gameState.maxDays = room.duration > 0 ? room.duration : null;
         
@@ -1122,20 +1137,24 @@ io.on('connection', (socket) => {
             const buildCost = DEFAULT_VALUES[buildingType].value;
 			if (player.cash < buildCost) throw new Error('Insufficient cash to build');
 
-			player.cash -= buildCost;
-			
-			// Preserve the land value (current tile value before building)
-			tile.landValue = tile.value || DEFAULT_VALUES.empty.value;
-			
-			tile.type = buildingType;
-			tile.level = 1;
-			tile.buildingValue = DEFAULT_VALUES[buildingType].value;
-			tile.baseValue = DEFAULT_VALUES[buildingType].value; // Set base value for building
-			
-			// Total value = land value + building value
-			tile.value = tile.landValue + tile.buildingValue;
-			
-			tile.rent = DEFAULT_VALUES[buildingType].rent;
+		player.cash -= buildCost;
+		
+		// Preserve the land value (current tile value before building)
+		tile.landValue = tile.value || DEFAULT_VALUES.empty.value;
+		
+		tile.type = buildingType;
+		tile.level = 1;
+		tile.buildingValue = DEFAULT_VALUES[buildingType].value;
+		tile.baseValue = DEFAULT_VALUES[buildingType].value; // Set base value for building
+		
+		// Total value = land value + building value
+		tile.value = tile.landValue + tile.buildingValue;
+		
+		tile.rent = DEFAULT_VALUES[buildingType].rent;
+		
+		// Track when building was constructed (for upgrade restrictions)
+		tile.builtDay = gameState.day;
+		tile.lastUpgradedDay = null; // Reset upgrade tracking
             if (buildingType === 'store') {
 				tile.markup = 20;
 				tile.closed = false;
@@ -1317,29 +1336,33 @@ io.on('connection', (socket) => {
 				}
 			}
 			
-			// Demolish building to empty land (free, no money returned)
-			// Preserve the land value - only remove the building
-			const preservedLandValue = tile.landValue || DEFAULT_VALUES.empty.value;
-			
-			tile.type = 'empty';
-			tile.level = 0;
-			tile.landValue = undefined; // Clear for empty tiles
-			tile.buildingValue = undefined; // Clear building value
-			tile.value = preservedLandValue; // Keep the land value
-			tile.baseValue = DEFAULT_VALUES.empty.value; // Reset base value
-			tile.rent = DEFAULT_VALUES.empty.rent;
-			tile.markup = 0;
-			tile.closed = false;
-			tile.missedRentStreak = 0;
-			tile.occupiedBy = null;
-			tile.units = 0;
-			tile.maxUnits = 0;
-			tile.unitRents = [];
-			tile.unitOccupants = [];
-			tile.capacity = 0;
-			tile.allowanceCap = 0;
-			tile.allowanceIncrease = 0;
-			tile.employees = [];
+		// Demolish building to empty land (free, no money returned)
+		// Preserve the land value - only remove the building
+		const preservedLandValue = tile.landValue || DEFAULT_VALUES.empty.value;
+		
+		tile.type = 'empty';
+		tile.level = 0;
+		tile.landValue = undefined; // Clear for empty tiles
+		tile.buildingValue = undefined; // Clear building value
+		tile.value = preservedLandValue; // Keep the land value
+		tile.baseValue = DEFAULT_VALUES.empty.value; // Reset base value
+		tile.rent = DEFAULT_VALUES.empty.rent;
+		tile.markup = 0;
+		tile.closed = false;
+		tile.missedRentStreak = 0;
+		tile.occupiedBy = null;
+		tile.units = 0;
+		tile.maxUnits = 0;
+		tile.unitRents = [];
+		tile.unitOccupants = [];
+		tile.capacity = 0;
+		tile.allowanceCap = 0;
+		tile.allowanceIncrease = 0;
+		tile.employees = [];
+		
+		// Reset building lifecycle tracking
+		tile.builtDay = null;
+		tile.lastUpgradedDay = null;
 			
 			gameState.actionLog.unshift({
 				at: Date.now(),
@@ -1365,11 +1388,15 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, player, gameState } = context;
             
-			const tile = getTileById(data && data.tileId, gameState);
-			if (!tile) throw new Error('Invalid tile');
+		const tile = getTileById(data && data.tileId, gameState);
+		if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
-			if (!['home', 'store', 'apartment', 'workplace'].includes(tile.type)) throw new Error('Not upgradable');
-			if (tile.level >= 5) throw new Error('Max level');
+		if (!['home', 'store', 'apartment', 'workplace'].includes(tile.type)) throw new Error('Not upgradable');
+		if (tile.level >= 5) throw new Error('Max level');
+		
+		// Restrict upgrades: cannot upgrade on same day built or if already upgraded today
+		if (tile.builtDay === gameState.day) throw new Error('Cannot upgrade on same day building was constructed');
+		if (tile.lastUpgradedDay === gameState.day) throw new Error('Building can only be upgraded once per day');
 			
 			// Calculate upgrade cost with civic standing discount
 			let upgradeCost = Math.floor(tile.value * 0.8);
@@ -1433,26 +1460,29 @@ io.on('connection', (socket) => {
 				upgradeCost = Math.floor(upgradeCost * (1 - discountPercent / 100));
 			}
 			
-			if (player.cash < upgradeCost) throw new Error('Insufficient cash');
-			player.cash -= upgradeCost;
-			tile.level += 1;
-			
-			// Initialize landValue and buildingValue if not set (for existing tiles)
-			if (tile.landValue === undefined) {
-				tile.landValue = DEFAULT_VALUES.empty.value;
-			}
-			if (tile.buildingValue === undefined) {
-				tile.buildingValue = tile.baseValue || DEFAULT_VALUES[tile.type]?.value || 0;
-			}
-			
-			// Update base value when upgrading (this represents the inherent improvement)
-			tile.baseValue = Math.floor(tile.baseValue * 1.4);
-			
-			// Only upgrade the building value, preserve land value
-			tile.buildingValue = Math.floor(tile.buildingValue * 1.4);
-			
-			// Total value = land value + building value (land value will be updated by heatmap)
-			tile.value = tile.landValue + tile.buildingValue;
+		if (player.cash < upgradeCost) throw new Error('Insufficient cash');
+		player.cash -= upgradeCost;
+		tile.level += 1;
+		
+		// Track when building was upgraded (for upgrade restrictions)
+		tile.lastUpgradedDay = gameState.day;
+		
+		// Initialize landValue and buildingValue if not set (for existing tiles)
+		if (tile.landValue === undefined) {
+			tile.landValue = DEFAULT_VALUES.empty.value;
+		}
+		if (tile.buildingValue === undefined) {
+			tile.buildingValue = tile.baseValue || DEFAULT_VALUES[tile.type]?.value || 0;
+		}
+		
+		// Update base value when upgrading (this represents the inherent improvement)
+		tile.baseValue = Math.floor(tile.baseValue * 1.4);
+		
+		// Only upgrade the building value, preserve land value
+		tile.buildingValue = Math.floor(tile.buildingValue * 1.4);
+		
+		// Total value = land value + building value (land value will be updated by heatmap)
+		tile.value = tile.landValue + tile.buildingValue;
 			if (tile.type === 'home' && process.env.INCREASE_HOME_RENT_PERCENTAGE) {
 				tile.rent = Math.floor(tile.rent * (1 + process.env.INCREASE_HOME_RENT_PERCENTAGE / 100));
 			}
