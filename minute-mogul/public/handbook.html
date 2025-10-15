@@ -243,6 +243,7 @@
             <a href="#buildings" class="nav-link">🏗️ Buildings</a>
             <a href="#citizens" class="nav-link">👥 Citizens</a>
             <a href="#events" class="nav-link">🎲 Events</a>
+            <a href="#loans" class="nav-link">🏦 Bank Loans</a>
             <a href="#strategies" class="nav-link">🏆 Strategies</a>
         </div>
 
@@ -552,6 +553,51 @@
 
                     <div class="highlight-box">
                         <strong>Community Power:</strong> City Hall creates a virtuous cycle - more citizens = more spending = more profits for everyone!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bank Loans -->
+            <div class="handbook-card" id="loans">
+                <span class="card-icon">🏦</span>
+                <h2 class="card-title">Bank Loan System</h2>
+                <div class="card-content">
+                    <p>Leverage your empire's value to access capital for aggressive expansion, but manage debt carefully to avoid foreclosure.</p>
+
+                    <h3>Eligibility & Limits</h3>
+                    <ul>
+                        <li><strong>Requirement:</strong> Net worth ≥ $5,000</li>
+                        <li><strong>Borrowing Limit:</strong> Up to 5% of net worth</li>
+                        <li><strong>Net Worth (loans):</strong> Cash + Property Value - Debt</li>
+                        <li><strong>Dynamic:</strong> Limits adjust as your net worth changes</li>
+                    </ul>
+
+                    <h3>Interest System</h3>
+                    <ul>
+                        <li><strong>Rate Range:</strong> 3-10% daily (based on utilization)</li>
+                        <li><strong>Low Debt:</strong> ~3% (using ≤10% of limit)</li>
+                        <li><strong>High Debt:</strong> 10% (using 100% of limit)</li>
+                        <li><strong>Daily Charge:</strong> Deducted from daily earnings</li>
+                    </ul>
+
+                    <h3>Managing Loans</h3>
+                    <ul>
+                        <li><strong>Single Slider:</strong> Move left to repay, right to borrow</li>
+                        <li><strong>Live Preview:</strong> See interest rate and payment changes</li>
+                        <li><strong>Smart Validation:</strong> Cannot over-borrow or repay more than cash</li>
+                        <li><strong>Action Preview:</strong> Shows exact borrow/repay amounts</li>
+                    </ul>
+
+                    <h3>Foreclosure Protection</h3>
+                    <ul>
+                        <li><strong>Trigger:</strong> Debt > 10% of net worth</li>
+                        <li><strong>Cash First:</strong> Bank seizes all available cash</li>
+                        <li><strong>Properties Only If Needed:</strong> Seizes valuable properties if cash insufficient</li>
+                        <li><strong>Recovery:</strong> Properties transferred to city and relisted</li>
+                    </ul>
+
+                    <div class="warning-box">
+                        <strong>Risk Management:</strong> Maintain cash reserves to protect against property loss during foreclosure!
                     </div>
                 </div>
             </div>

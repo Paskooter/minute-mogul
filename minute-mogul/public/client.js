@@ -4845,10 +4845,11 @@ function calculatePlayerNetWorthClient(state) {
 		}
 	}
 	
-	const cityHallContributions = state.cityHall?.contributors?.[myPlayerId]?.totalContributed || 0;
+	// Note: City Hall contributions are NOT included for loan purposes
+	// as they represent illiquid civic investments
 	const debt = me.debt || 0;
 	
-	return cash + propertyValue + cityHallContributions - debt;
+	return cash + propertyValue - debt;
 }
 
 function calculateInterestRate(netWorth, debt) {
@@ -4890,6 +4891,16 @@ function openBankModal() {
 	// Show/hide sections based on eligibility
 	const actionSection = document.getElementById('bank-action-section');
 	const ineligibleSection = document.getElementById('bank-ineligible-section');
+	const overlimitWarning = document.getElementById('bank-overlimit-warning');
+	
+	// Show warning if debt exceeds borrowing limit
+	if (overlimitWarning) {
+		if (currentDebt > maxBorrow && maxBorrow > 0) {
+			overlimitWarning.style.display = 'flex';
+		} else {
+			overlimitWarning.style.display = 'none';
+		}
+	}
 	
 	if (!eligible) {
 		actionSection.style.display = 'none';
@@ -4909,20 +4920,38 @@ function openBankModal() {
 		const confirmButton = document.getElementById('confirm-loan-button');
 		const buttonText = document.getElementById('button-text');
 		const currentMarker = document.getElementById('current-debt-marker');
+		const limitMarker = document.getElementById('limit-marker');
 		const maxLabel = document.getElementById('slider-max-label');
 		
 		// Set slider range and initial value
+		// If debt exceeds limit (from interest or net worth decline), allow slider to show current debt
+		const sliderMax = Math.max(maxBorrow, currentDebt);
 		loanSlider.min = 0;
-		loanSlider.max = maxBorrow;
+		loanSlider.max = sliderMax;
 		loanSlider.value = currentDebt;
 		loanSlider.step = 10;
 		
-		// Update max label
-		maxLabel.textContent = `Max: $${maxBorrow.toLocaleString()}`;
+		// Update max label and position it at the actual limit point
+		maxLabel.textContent = `Limit: $${maxBorrow.toLocaleString()}`;
+		
+		// Position max label at the limit point (not necessarily at the end if over-limit)
+		const limitPosition = sliderMax > 0 ? Math.min(100, (maxBorrow / sliderMax) * 100) : 100;
+		maxLabel.style.right = `${100 - limitPosition}%`;
+		maxLabel.style.transform = 'translateX(50%)'; // Center the label on the position
 		
 		// Position current debt marker
-		const markerPosition = maxBorrow > 0 ? (currentDebt / maxBorrow) * 100 : 0;
+		const markerPosition = sliderMax > 0 ? (currentDebt / sliderMax) * 100 : 0;
 		currentMarker.style.left = `${markerPosition}%`;
+		
+		// Show and position limit marker if debt exceeds limit
+		if (limitMarker) {
+			if (currentDebt > maxBorrow && maxBorrow > 0) {
+				limitMarker.style.display = 'flex';
+				limitMarker.style.left = `${limitPosition}%`;
+			} else {
+				limitMarker.style.display = 'none';
+			}
+		}
 		
 		// Update displays with current values
 		updateLoanSliderDisplay(currentDebt, currentDebt, netWorth, cash, maxBorrow);

@@ -10,7 +10,8 @@ The Bank Loan System is a comprehensive financial feature that allows players to
 - **Eligibility Requirement**: Players need a Net Worth of at least **$5,000** to access loans
 - **Borrowing Limit**: Players can borrow up to **5% of their current Net Worth**
 - **Dynamic Limit**: The borrowing limit automatically adjusts as the player's Net Worth changes
-- **Net Worth Calculation**: Cash + Property Value + City Hall Contributions - Debt
+- **Net Worth Calculation (for loans)**: Cash + Property Value - Debt
+  - **Note**: City Hall contributions are NOT included as they represent illiquid civic investments
 
 ### 2. User Interface
 - **Bank Button**: Located in the header stats area (🏦 Bank button)
@@ -94,9 +95,12 @@ The Bank Loan System is a comprehensive financial feature that allows players to
 
 ### 8. Net Worth Impact
 - Debt is always factored as a **liability** in Net Worth calculations
-- Formula: `Net Worth = Cash + Property Value + City Hall Contributions - Debt`
+- **Loan Formula**: `Net Worth = Cash + Property Value - Debt`
+  - City Hall contributions are excluded (illiquid civic investments)
+- **Leaderboard Formula**: `Net Worth = Cash + Property Value + City Hall Contributions - Debt`
+  - City Hall contributions count for ranking purposes
 - Players with high debt have lower Net Worth, even with substantial cash
-- Affects leaderboard rankings and borrowing capacity
+- Loan eligibility and limits are based on liquid assets only
 
 ## Strategic Considerations
 

@@ -306,6 +306,25 @@ These multipliers are applied to rent due (homes) and profits (stores) before fl
 
 ---
 
+### Bank Loan System
+
+- **Eligibility**: Players with net worth ≥ $5,000 can access bank loans
+- **Borrowing Limit**: Up to 5% of current net worth (calculated as Cash + Property Value - Debt)
+- **Interest Rates**: Dynamic 3-10% daily based on loan utilization
+  - 3% for low utilization (≤10% of borrowing limit used)
+  - 10% for full utilization (100% of borrowing limit used)
+  - Scales linearly between these points
+- **Daily Interest**: Charged at end of each day, deducted from daily earnings
+- **Foreclosure Protection**: Bank first seizes available cash before properties
+  - If debt > 10% of net worth, bank takes all cash to pay down debt
+  - Only if cash insufficient, bank then seizes most valuable properties
+  - Properties transferred to city ownership and relisted for sale
+- **Net Worth Impact**: Debt reduces net worth for loan eligibility but not leaderboard ranking
+  - Loan formula: Cash + Property Value - Debt
+  - Leaderboard formula: Cash + Property Value + City Hall Contributions - Debt
+
+---
+
 ### Player Economy
 
 - Buying tiles

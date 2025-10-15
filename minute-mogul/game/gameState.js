@@ -763,10 +763,10 @@ function updateMarketConditions(gameStateObj = null) {
 // Bank Loan System Functions
 
 /**
- * Calculate a player's net worth including all assets and liabilities
+ * Calculate a player's net worth for loan purposes (excludes City Hall contributions)
  * @param {string} playerId - The player's ID
  * @param {object} gameStateObj - The game state object
- * @returns {number} The player's net worth
+ * @returns {number} The player's net worth for loan eligibility and limits
  */
 function calculatePlayerNetWorth(playerId, gameStateObj = null) {
 	const state = gameStateObj || gameState;
@@ -787,13 +787,13 @@ function calculatePlayerNetWorth(playerId, gameStateObj = null) {
 		}
 	}
 	
-	// Include City Hall contributions
-	const cityHallContributions = state.cityHall?.contributors?.[playerId]?.totalContributed || 0;
+	// Note: City Hall contributions are NOT included for loan purposes
+	// as they represent illiquid civic investments
 	
 	// Subtract debt as liability
 	const debt = player.debt || 0;
 	
-	return cash + propertyValue + cityHallContributions - debt;
+	return cash + propertyValue - debt;
 }
 
 /**

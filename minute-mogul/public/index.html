@@ -443,13 +443,19 @@
 							<span class="bank-stat-label">Available to Borrow:</span>
 							<span class="bank-stat-value" id="bank-available-borrow">$0</span>
 						</div>
-						<div class="bank-stat-row">
-							<span class="bank-stat-label">Daily Interest Rate:</span>
-							<span class="bank-stat-value" id="bank-interest-rate">0%</span>
-						</div>
+					<div class="bank-stat-row">
+						<span class="bank-stat-label">Daily Interest Rate:</span>
+						<span class="bank-stat-value" id="bank-interest-rate">0%</span>
 					</div>
 					
-					<div class="bank-action-section" id="bank-action-section">
+					<!-- Over-limit warning -->
+					<div id="bank-overlimit-warning" class="bank-warning-box" style="display: none;">
+						<span class="warning-icon">⚠️</span>
+						<span class="warning-text">Your debt exceeds your borrowing limit! Pay down debt to avoid foreclosure risk.</span>
+					</div>
+				</div>
+				
+				<div class="bank-action-section" id="bank-action-section">
 						<h3>Manage Loan</h3>
 						<p class="bank-description">Move the slider left to repay debt, or right to borrow more. Interest rate scales from 3% to 10% daily based on utilization. Foreclosure occurs if debt exceeds 10% of net worth.</p>
 						
@@ -468,18 +474,21 @@
 							</div>
 						</div>
 						
-						<div class="bank-slider-container">
-							<div class="bank-slider-labels">
-								<span class="slider-label-left">$0 (Debt Free)</span>
-								<span class="slider-label-right" id="slider-max-label">Max: $0</span>
-							</div>
-							<input type="range" id="loan-slider" class="bank-slider" min="0" max="1000" value="0" step="10">
-							<div class="bank-slider-markers">
-								<span class="slider-marker current-marker" id="current-debt-marker" style="left: 0%;">
-									<span class="marker-label">Current</span>
-								</span>
-							</div>
+					<div class="bank-slider-container">
+						<div class="bank-slider-labels">
+							<span class="slider-label-left">$0 (Debt Free)</span>
+							<span class="slider-label-right" id="slider-max-label">Max: $0</span>
 						</div>
+						<input type="range" id="loan-slider" class="bank-slider" min="0" max="1000" value="0" step="10">
+						<div class="bank-slider-markers">
+							<span class="slider-marker current-marker" id="current-debt-marker" style="left: 0%;">
+								<span class="marker-label">Current</span>
+							</span>
+							<span class="slider-marker limit-marker" id="limit-marker" style="display: none; left: 100%;">
+								<span class="marker-label">Limit</span>
+							</span>
+						</div>
+					</div>
 						
 						<div class="bank-action-info" id="bank-action-info">
 							<span class="action-icon" id="action-icon">↔️</span>
