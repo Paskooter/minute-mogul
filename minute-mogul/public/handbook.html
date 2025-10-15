@@ -357,27 +357,102 @@
                 </div>
             </div>
 
-            <!-- Citizens -->
+            <!-- Citizen Overview -->
             <div class="handbook-card" id="citizens">
                 <span class="card-icon">👥</span>
-                <h2 class="card-title">Citizen Behavior</h2>
+                <h2 class="card-title">Citizen Overview</h2>
                 <div class="card-content">
-                    <p>Citizens are AI characters that drive your city's economy. There are 30 citizens in a standard 10×10 game.</p>
+                    <p>Citizens are intelligent AI characters that drive your city's economy. There are 30 citizens in a standard 10×10 game, and each makes sophisticated decisions about housing, shopping, and employment.</p>
 
                     <h3>Daily Citizen Cycle</h3>
                     <ol>
-                        <li><strong>Allowance Update:</strong> Citizens earn daily money ($20-50 base)</li>
-                        <li><strong>Shopping:</strong> Visit up to 3 nearby stores</li>
+                        <li><strong>Allowance Update:</strong> Citizens earn daily money and may proactively seek better housing</li>
+                        <li><strong>Shopping:</strong> Visit up to 3 nearby stores based on sophisticated scoring</li>
                         <li><strong>Rent Payment:</strong> Pay rent for housing (if they can afford it)</li>
-                        <li><strong>Housing Search:</strong> Homeless citizens look for new homes</li>
+                        <li><strong>Housing Search:</strong> Homeless citizens look for new homes (priority system)</li>
                     </ol>
 
-                    <h3>Citizen Needs</h3>
+                    <h3>Citizen Wealth System</h3>
                     <ul>
-                        <li><strong>Affordable Housing:</strong> Rent must be ≤ their daily allowance</li>
-                        <li><strong>Shopping Options:</strong> Prefer stores within 3 tiles</li>
-                        <li><strong>Job Opportunities:</strong> Workplaces boost their spending power</li>
+                        <li><strong>Base Allowance:</strong> $20 minimum, $50 maximum without jobs</li>
+                        <li><strong>Job Benefits:</strong> $60-$100 daily cap with workplace employment</li>
+                        <li><strong>Growth Rate:</strong> +$1 daily base, +$2 daily with workplace job</li>
+                        <li><strong>Stability Bonus:</strong> Consistent housing leads to steady wealth growth</li>
                     </ul>
+
+                    <div class="tip-box">
+                        <strong>Key Insight:</strong> Citizen wealth directly impacts your profits - focus on stable housing and job creation!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Housing Decisions -->
+            <div class="handbook-card">
+                <span class="card-icon">🏠</span>
+                <h2 class="card-title">Housing Decisions</h2>
+                <div class="card-content">
+                    <p>Citizens use a sophisticated desirability scoring system when evaluating homes:</p>
+
+                    <h3>Desirability Factors</h3>
+                    <ul>
+                        <li><strong>Home Quality:</strong> Higher level homes score better (10 points per level)</li>
+                        <li><strong>Store Access:</strong> Prefer homes near high-quality, low-markup stores within 3 tiles</li>
+                        <li><strong>Economic Benefit:</strong> Money left after rent payment (weighted heavily in decisions)</li>
+                        <li><strong>Market Conditions:</strong> Housing crisis increases effective rent by 10%</li>
+                        <li><strong>Recession Impact:</strong> Increases effective rent by 20%</li>
+                    </ul>
+
+                    <h3>When Citizens Move</h3>
+                    <ul>
+                        <li><strong>Homeless Priority:</strong> Homeless citizens get first access to affordable vacant homes (≤$20 rent)</li>
+                        <li><strong>Proactive Moving:</strong> Housed citizens evaluate better opportunities daily</li>
+                        <li><strong>Move Threshold:</strong> New home must be significantly better (threshold increases with current wealth)</li>
+                        <li><strong>Allowance Reset:</strong> Moving resets citizen's allowance to $20 (fresh start)</li>
+                        <li><strong>Eviction:</strong> Can't afford rent → immediate eviction and homelessness</li>
+                    </ul>
+
+                    <div class="warning-box">
+                        <strong>Housing Strategy:</strong> Affordable housing near good stores creates stable, wealthy citizens who spend more!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Shopping Behavior -->
+            <div class="handbook-card">
+                <span class="card-icon">🛒</span>
+                <h2 class="card-title">Shopping Behavior</h2>
+                <div class="card-content">
+                    <p>Citizens choose stores using a complex attractiveness algorithm:</p>
+
+                    <h3>Store Selection Factors</h3>
+                    <ul>
+                        <li><strong>Distance Factor:</strong> Closer stores get higher scores (max 3 tiles)</li>
+                        <li><strong>Store Quality:</strong> Higher level stores are more attractive</li>
+                        <li><strong>Price Sensitivity:</strong> Lower markup stores are preferred</li>
+                        <li><strong>Capacity Limits:</strong> Won't visit stores at full capacity</li>
+                        <li><strong>Spending Distribution:</strong> Money split proportionally across top 3 stores</li>
+                    </ul>
+
+                    <h3>Shopping Patterns</h3>
+                    <ul>
+                        <li><strong>Daily Visits:</strong> Up to 3 stores per day within 3-tile radius</li>
+                        <li><strong>Budget Allocation:</strong> Proportional to store attractiveness scores</li>
+                        <li><strong>Event Bonuses:</strong> Economic booms add +$10 temporary spending</li>
+                        <li><strong>Hotspot Bonus:</strong> 50% profit bonus for stores in gentrification areas</li>
+                    </ul>
+
+                    <div class="tip-box">
+                        <strong>Retail Strategy:</strong> Place high-quality, low-markup stores near residential areas for maximum traffic!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Employment System -->
+            <div class="handbook-card">
+                <span class="card-icon">💼</span>
+                <h2 class="card-title">Employment System</h2>
+                <div class="card-content">
+                    <p>Citizens can work at nearby workplaces, dramatically affecting their wealth:</p>
 
                     <h3>Workplace Benefits</h3>
                     <table class="stats-table">
@@ -386,21 +461,54 @@
                                 <th>Level</th>
                                 <th>Job Slots</th>
                                 <th>Allowance Cap</th>
-                                <!--<th>Daily Increase</th>-->
+                                <!--<th>Daily Growth</th>-->
                                 <th>Upgrade Cost</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr><td>1</td><td>4</td><td>$60</td> <!--<td>+$2</td>--> <td>$750</td></tr>
-                            <tr><td>2</td><td>5</td><td>$70</td> <!--<td>+$2</td>--> <td>$1,000</td></tr>
-                            <tr><td>3</td><td>6</td><td>$80</td> <!--<td>+$2</td>--> <td>$2,000</td></tr>
-                            <tr><td>4</td><td>7</td><td>$90</td> <!--<td>+$2</td>--> <td>$4,000</td></tr>
-                            <tr><td>5</td><td>8</td><td>$100</td> <!--<td>+$2</td>--> <td>$8,000</td></tr>
+                            <tr><td>1</td><td>4</td><td>$60</td><!--td>+$2</td>--> <td>$750</td></tr>
+                            <tr><td>2</td><td>5</td><td>$70</td><!--td>+$2</td>--> <td>$1,000</td></tr>
+                            <tr><td>3</td><td>6</td><td>$80</td><!--td>+$2</td>--> <td>$2,000</td></tr>
+                            <tr><td>4</td><td>7</td><td>$90</td><!--td>+$2</td>--> <td>$4,000</td></tr>
+                            <tr><td>5</td><td>8</td><td>$100</td><!--td>+$2</td>--> <td>$8,000</td></tr>
                         </tbody>
                     </table>
 
-                    <div class="tip-box">
-                        <strong>Key Insight:</strong> Employed citizens have higher allowances and spend more money!
+                    <h3>Employment Mechanics</h3>
+                    <ul>
+                        <li><strong>Job Security:</strong> Permanent until citizen moves or workplace demolished</li>
+                        <li><strong>Proximity Requirement:</strong> Must live within 2-3 tiles of workplace</li>
+                        <li><strong>Priority Hiring:</strong> Closest unemployed citizens get jobs first</li>
+                        <li><strong>Job Loss:</strong> Citizens lose jobs when evicted or when workplace is destroyed</li>
+                    </ul>
+
+                    <div class="highlight-box">
+                        <strong>Employment Strategy:</strong> Workplaces are economic engines - place them near housing for maximum citizen wealth impact!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Event Impact -->
+            <div class="handbook-card">
+                <span class="card-icon">🎲</span>
+                <h2 class="card-title">Event Impact on Citizens</h2>
+                <div class="card-content">
+                    <h3>Economic Events</h3>
+                    <ul>
+                        <li><strong>Economic Boom (3 days):</strong> +$10 temporary spending money per citizen</li>
+                        <li><strong>Recession (3 days):</strong> -$5 base allowance, 20% higher effective rent</li>
+                        <li><strong>Gentrification Hotspot (5 days):</strong> 50% profit bonus for stores in 2×2 area</li>
+                        <li><strong>Tax Day (1 day):</strong> All players pay 5% tax on cash (encourages spending)</li>
+                    </ul>
+
+                    <h3>Market Conditions</h3>
+                    <ul>
+                        <li><strong>Housing Crisis:</strong> >30% homeless rate → 10% rent increase, higher land values</li>
+                        <li><strong>Retail Drought:</strong> >8 citizens per store → 20% store profit bonus</li>
+                    </ul>
+
+                    <div class="warning-box">
+                        <strong>Event Strategy:</strong> Events create opportunities - position properties to benefit from booms and protect against recessions!
                     </div>
                 </div>
             </div>
@@ -633,6 +741,50 @@
 
                     <div class="tip-box">
                         <strong>Trading Wisdom:</strong> The marketplace lets you acquire strategic properties that complement your existing holdings!
+                    </div>
+                </div>
+            </div>
+
+            <!-- Statistics View -->
+            <div class="handbook-card">
+                <span class="card-icon">📊</span>
+                <h2 class="card-title">Statistics View</h2>
+                <div class="card-content">
+                    <p>Track your property performance over time with detailed analytics and historical data visualization.</p>
+
+                    <h3>Accessing Statistics</h3>
+                    <ul>
+                        <li>Click the <strong>📊 Statistics</strong> button in the sidebar (next to Bank and Marketplace)</li>
+                        <li>View past 7 days of earnings data for all your properties</li>
+                        <li>Interactive chart with customizable display options</li>
+                    </ul>
+
+                    <h3>Chart Features</h3>
+                    <ul>
+                        <li><strong>Individual Properties:</strong> Each property shown as a separate line</li>
+                        <li><strong>Grouped View:</strong> Combine all homes, stores, workplaces, or apartments</li>
+                        <li><strong>Total Earnings:</strong> Combined line showing overall performance</li>
+                        <li><strong>Property Filtering:</strong> Select which properties to include in the analysis</li>
+                    </ul>
+
+                    <h3>Summary Statistics</h3>
+                    <ul>
+                        <li><strong>7-Day Total:</strong> Sum of all earnings over the past week</li>
+                        <li><strong>Daily Average:</strong> Average daily earnings across all properties</li>
+                        <li><strong>Best Day:</strong> Highest single-day earnings total</li>
+                        <li><strong>Worst Day:</strong> Lowest single-day earnings total</li>
+                    </ul>
+
+                    <h3>Strategic Analysis</h3>
+                    <ul>
+                        <li><strong>Performance Tracking:</strong> Identify your best and worst performing properties</li>
+                        <li><strong>Type Comparison:</strong> See which property types (homes vs stores vs workplaces) perform best</li>
+                        <li><strong>Trend Analysis:</strong> Spot patterns in your earnings over time</li>
+                        <li><strong>Optimization:</strong> Focus upgrades and investments on consistently high performers</li>
+                    </ul>
+
+                    <div class="tip-box">
+                        <strong>Analytics Power:</strong> Use the Statistics view regularly to make data-driven decisions about property management and expansion!
                     </div>
                 </div>
             </div>

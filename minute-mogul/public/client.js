@@ -3786,6 +3786,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupListPropertyControls();
     setupCityHallControls();
     setupBankControls();
+    setupStatisticsControls();
 
     // Add touch support for mobile devices
     setupTouchSupport();
@@ -4306,6 +4307,22 @@ const gameStateUpdate = (state) => {
                 desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: +${entry.amount} civic standing`;
             } else if (entry.type === 'debug_spawn_citizens') {
                 desc = `🐛 ${getPlayerDisplayName(state, entry.playerId)} debug: spawned ${entry.count} citizens`;
+            } else if (entry.type === 'loan_borrow') {
+                desc = `🏦 ${getPlayerDisplayName(state, entry.playerId)} borrowed $${entry.amount.toLocaleString()} from the Bank`;
+            } else if (entry.type === 'loan_repay') {
+                desc = `💰 ${getPlayerDisplayName(state, entry.playerId)} repaid $${entry.amount.toLocaleString()} to the Bank`;
+            } else if (entry.type === 'foreclosure') {
+                if (entry.cashSeized && entry.propertiesSeized) {
+                    desc = `⚠️ Bank foreclosed on ${getPlayerDisplayName(state, entry.playerId)}: seized $${entry.cashSeized.toLocaleString()} cash and ${entry.propertiesSeized} properties`;
+                } else if (entry.propertiesSeized) {
+                    desc = `⚠️ Bank foreclosed on ${getPlayerDisplayName(state, entry.playerId)}: seized ${entry.propertiesSeized} properties`;
+                } else if (entry.cashSeized) {
+                    desc = `⚠️ Bank foreclosed on ${getPlayerDisplayName(state, entry.playerId)}: seized $${entry.cashSeized.toLocaleString()} cash`;
+                } else {
+                    desc = `⚠️ Bank foreclosed on ${getPlayerDisplayName(state, entry.playerId)}`;
+                }
+            } else if (entry.type === 'foreclosure_avoided') {
+                desc = `✅ ${getPlayerDisplayName(state, entry.playerId)} avoided foreclosure by paying $${entry.cashSeized.toLocaleString()} from cash`;
             } else if (entry.type === 'event') {
                 if (entry.event === 'Economic Boom') {
                     desc = `📈 Economic Boom begins! Citizens get +$10 spending money for ${entry.duration} days`;
@@ -5089,6 +5106,445 @@ function setupBankControls() {
 	}
 }
 
+// ===== STATISTICS MODAL =====
+let earningsChart = null;
+
+function openStatisticsModal() {
+	const modal = document.getElementById('statistics-modal');
+	if (!modal || !currentState) return;
+	
+	audioManager.playSound('switch', 1);
+	modal.style.display = 'flex';
+	
+	// Populate property selector
+	populatePropertySelector();
+	
+	// Render the chart
+	renderEarningsChart();
+}
+
+function closeStatisticsModal() {
+	const modal = document.getElementById('statistics-modal');
+	if (modal) {
+		modal.style.display = 'none';
+		audioManager.playSound('switch', 2);
+	}
+}
+
+function populatePropertySelector() {
+	if (!currentState) return;
+	
+	const propertySelector = document.getElementById('property-selector');
+	if (!propertySelector) return;
+	
+	// Get all player tiles
+	const playerTiles = [];
+	if (currentState.grid && currentState.grid.length > 0) {
+		for (let r = 0; r < currentState.grid.length; r++) {
+			for (let c = 0; c < currentState.grid[r].length; c++) {
+				const tile = currentState.grid[r][c];
+				if (tile && tile.ownerId === myPlayerId && tile.type !== 'empty') {
+					playerTiles.push({ tile, x: c, y: r });
+				}
+			}
+		}
+	}
+	
+	// Clear existing checkboxes
+	propertySelector.innerHTML = '';
+	
+	if (playerTiles.length === 0) {
+		propertySelector.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">No properties owned</div>';
+		return;
+	}
+	
+	// Create checkboxes for each property
+	playerTiles.forEach(({ tile, x, y }) => {
+		const label = document.createElement('label');
+		label.className = 'stats-checkbox-label';
+		
+		const checkbox = document.createElement('input');
+		checkbox.type = 'checkbox';
+		checkbox.checked = true;
+		checkbox.dataset.x = x;
+		checkbox.dataset.y = y;
+		checkbox.addEventListener('change', renderEarningsChart);
+		
+		const span = document.createElement('span');
+		const typeEmoji = getTypeEmoji(tile.type);
+		const propertyName = `${typeEmoji} ${capitalize(tile.type)} (${x},${y}) Lv.${tile.level || 1}`;
+		span.textContent = propertyName;
+		
+		label.appendChild(checkbox);
+		label.appendChild(span);
+		propertySelector.appendChild(label);
+	});
+}
+
+function getTypeEmoji(type) {
+	const emojis = {
+		'home': '🏠',
+		'store': '🏪',
+		'workplace': '🏢',
+		'apartment': '🏘️',
+		'cityhall': '🏛️'
+	};
+	return emojis[type] || '📦';
+}
+
+function capitalize(str) {
+	return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+function renderEarningsChart() {
+	if (!currentState) return;
+	
+	const ctx = document.getElementById('earnings-chart');
+	if (!ctx) return;
+	
+	// Get control states
+	const showTotal = document.getElementById('stats-show-total').checked;
+	const showIndividual = document.getElementById('stats-show-individual').checked;
+	const groupHomes = document.getElementById('stats-group-homes').checked;
+	const groupStores = document.getElementById('stats-group-stores').checked;
+	const groupWorkplaces = document.getElementById('stats-group-workplaces').checked;
+	const groupApartments = document.getElementById('stats-group-apartments').checked;
+	
+	// Get selected properties
+	const propertyCheckboxes = document.querySelectorAll('#property-selector input[type="checkbox"]:checked');
+	const selectedTiles = [];
+	
+	propertyCheckboxes.forEach(cb => {
+		const x = parseInt(cb.dataset.x);
+		const y = parseInt(cb.dataset.y);
+		const tile = currentState.grid[y][x];
+		if (tile && tile.earnHistory) {
+			selectedTiles.push({ tile, x, y });
+		}
+	});
+	
+	// Determine the number of days from the longest earnHistory
+	let maxDays = 0;
+	selectedTiles.forEach(({ tile }) => {
+		if (tile.earnHistory && tile.earnHistory.length > maxDays) {
+			maxDays = tile.earnHistory.length;
+		}
+	});
+	
+	if (maxDays === 0) maxDays = 7;
+	
+	// Create labels for days
+	const labels = [];
+	for (let i = maxDays - 1; i >= 0; i--) {
+		if (i === 0) {
+			labels.push('Today');
+		} else if (i === 1) {
+			labels.push('Yesterday');
+		} else {
+			labels.push(`${i} days ago`);
+		}
+	}
+	labels.reverse();
+	
+	const datasets = [];
+	
+	// Group properties by type if grouping is enabled
+	const groupedData = {
+		'home': [],
+		'store': [],
+		'workplace': [],
+		'apartment': []
+	};
+	
+	selectedTiles.forEach(({ tile, x, y }) => {
+		if (groupHomes && tile.type === 'home') {
+			groupedData.home.push({ tile, x, y });
+		} else if (groupStores && tile.type === 'store') {
+			groupedData.store.push({ tile, x, y });
+		} else if (groupWorkplaces && tile.type === 'workplace') {
+			groupedData.workplace.push({ tile, x, y });
+		} else if (groupApartments && tile.type === 'apartment') {
+			groupedData.apartment.push({ tile, x, y });
+		}
+	});
+	
+	// Add grouped datasets
+	const colors = {
+		'home': 'rgb(59, 130, 246)',
+		'store': 'rgb(16, 185, 129)',
+		'workplace': 'rgb(245, 158, 11)',
+		'apartment': 'rgb(139, 92, 246)',
+		'total': 'rgb(239, 68, 68)'
+	};
+	
+	Object.keys(groupedData).forEach(type => {
+		if (groupedData[type].length > 0) {
+			const data = [];
+			for (let i = 0; i < maxDays; i++) {
+				let sum = 0;
+				groupedData[type].forEach(({ tile }) => {
+					const history = tile.earnHistory || [];
+					const idx = history.length - maxDays + i;
+					if (idx >= 0 && idx < history.length) {
+						sum += history[idx] || 0;
+					}
+				});
+				data.push(sum);
+			}
+			
+			datasets.push({
+				label: `All ${capitalize(type)}s (${groupedData[type].length})`,
+				data: data,
+				borderColor: colors[type],
+				backgroundColor: colors[type].replace('rgb', 'rgba').replace(')', ', 0.1)'),
+				borderWidth: 2,
+				tension: 0.3,
+				fill: false
+			});
+		}
+	});
+	
+	// Add individual properties if enabled and not grouped
+	if (showIndividual) {
+		selectedTiles.forEach(({ tile, x, y }) => {
+			// Skip if this property is grouped
+			const isGrouped = (groupHomes && tile.type === 'home') ||
+							  (groupStores && tile.type === 'store') ||
+							  (groupWorkplaces && tile.type === 'workplace') ||
+							  (groupApartments && tile.type === 'apartment');
+			
+			if (!isGrouped) {
+				const history = tile.earnHistory || [];
+				const data = [];
+				
+				for (let i = 0; i < maxDays; i++) {
+					const idx = history.length - maxDays + i;
+					if (idx >= 0 && idx < history.length) {
+						data.push(history[idx] || 0);
+					} else {
+						data.push(0);
+					}
+				}
+				
+				const typeEmoji = getTypeEmoji(tile.type);
+				const color = colors[tile.type] || 'rgb(148, 163, 184)';
+				
+				datasets.push({
+					label: `${typeEmoji} ${capitalize(tile.type)} (${x},${y}) Lv.${tile.level || 1}`,
+					data: data,
+					borderColor: color,
+					backgroundColor: color.replace('rgb', 'rgba').replace(')', ', 0.1)'),
+					borderWidth: 2,
+					tension: 0.3,
+					fill: false
+				});
+			}
+		});
+	}
+	
+	// Add total earnings line if enabled
+	if (showTotal && selectedTiles.length > 0) {
+		const totalData = [];
+		for (let i = 0; i < maxDays; i++) {
+			let sum = 0;
+			selectedTiles.forEach(({ tile }) => {
+				const history = tile.earnHistory || [];
+				const idx = history.length - maxDays + i;
+				if (idx >= 0 && idx < history.length) {
+					sum += history[idx] || 0;
+				}
+			});
+			totalData.push(sum);
+		}
+		
+		datasets.push({
+			label: '💰 Total Earnings',
+			data: totalData,
+			borderColor: colors.total,
+			backgroundColor: colors.total.replace('rgb', 'rgba').replace(')', ', 0.1)'),
+			borderWidth: 3,
+			tension: 0.3,
+			fill: false,
+			borderDash: [5, 5]
+		});
+	}
+	
+	// Update summary statistics
+	updateStatisticsSummary(selectedTiles, maxDays);
+	
+	// Destroy existing chart
+	if (earningsChart) {
+		earningsChart.destroy();
+	}
+	
+	// Create new chart
+	earningsChart = new Chart(ctx, {
+		type: 'line',
+		data: {
+			labels: labels,
+			datasets: datasets
+		},
+		options: {
+			responsive: true,
+			maintainAspectRatio: true,
+			plugins: {
+				legend: {
+					display: true,
+					position: 'top',
+					labels: {
+						color: '#f1f5f9',
+						font: {
+							size: 12
+						},
+						padding: 15,
+						usePointStyle: true
+					}
+				},
+				tooltip: {
+					mode: 'index',
+					intersect: false,
+					callbacks: {
+						label: function(context) {
+							let label = context.dataset.label || '';
+							if (label) {
+								label += ': ';
+							}
+							if (context.parsed.y !== null) {
+								label += '$' + context.parsed.y.toLocaleString();
+							}
+							return label;
+						}
+					}
+				}
+			},
+			scales: {
+				x: {
+					grid: {
+						color: 'rgba(255, 255, 255, 0.1)'
+					},
+					ticks: {
+						color: '#cbd5e1',
+						font: {
+							size: 11
+						}
+					}
+				},
+				y: {
+					beginAtZero: true,
+					grid: {
+						color: 'rgba(255, 255, 255, 0.1)'
+					},
+					ticks: {
+						color: '#cbd5e1',
+						font: {
+							size: 11
+						},
+						callback: function(value) {
+							return '$' + value.toLocaleString();
+						}
+					}
+				}
+			},
+			interaction: {
+				mode: 'nearest',
+				axis: 'x',
+				intersect: false
+			}
+		}
+	});
+}
+
+function updateStatisticsSummary(selectedTiles, maxDays) {
+	let total = 0;
+	let best = -Infinity;
+	let worst = Infinity;
+	
+	// Calculate daily totals
+	const dailyTotals = [];
+	for (let i = 0; i < maxDays; i++) {
+		let dayTotal = 0;
+		selectedTiles.forEach(({ tile }) => {
+			const history = tile.earnHistory || [];
+			const idx = history.length - maxDays + i;
+			if (idx >= 0 && idx < history.length) {
+				dayTotal += history[idx] || 0;
+			}
+		});
+		dailyTotals.push(dayTotal);
+		total += dayTotal;
+		if (dayTotal > best) best = dayTotal;
+		if (dayTotal < worst) worst = dayTotal;
+	}
+	
+	const average = dailyTotals.length > 0 ? total / dailyTotals.length : 0;
+	
+	// Update UI
+	const totalEl = document.getElementById('summary-total');
+	const avgEl = document.getElementById('summary-average');
+	const bestEl = document.getElementById('summary-best');
+	const worstEl = document.getElementById('summary-worst');
+	
+	if (totalEl) {
+		totalEl.textContent = '$' + Math.round(total).toLocaleString();
+		totalEl.className = 'summary-value ' + (total >= 0 ? 'positive' : 'negative');
+	}
+	if (avgEl) {
+		avgEl.textContent = '$' + Math.round(average).toLocaleString();
+		avgEl.className = 'summary-value ' + (average >= 0 ? 'positive' : 'negative');
+	}
+	if (bestEl) {
+		bestEl.textContent = '$' + Math.round(best === -Infinity ? 0 : best).toLocaleString();
+		bestEl.className = 'summary-value ' + (best >= 0 ? 'positive' : 'negative');
+	}
+	if (worstEl) {
+		worstEl.textContent = '$' + Math.round(worst === Infinity ? 0 : worst).toLocaleString();
+		worstEl.className = 'summary-value ' + (worst >= 0 ? 'positive' : 'negative');
+	}
+}
+
+function setupStatisticsControls() {
+	const statsButton = document.getElementById('statistics-button');
+	const closeButton = document.getElementById('close-statistics');
+	const modal = document.getElementById('statistics-modal');
+	
+	if (statsButton) {
+		statsButton.addEventListener('click', () => {
+			openStatisticsModal();
+		});
+		addButtonSounds(statsButton, 'click', 5);
+	}
+	
+	if (closeButton) {
+		closeButton.addEventListener('click', () => {
+			closeStatisticsModal();
+		});
+		addButtonSounds(closeButton, 'click', 1);
+	}
+	
+	// Close modal when clicking outside
+	if (modal) {
+		modal.addEventListener('click', (e) => {
+			if (e.target === modal) {
+				closeStatisticsModal();
+			}
+		});
+	}
+	
+	// Setup control listeners
+	const showTotal = document.getElementById('stats-show-total');
+	const showIndividual = document.getElementById('stats-show-individual');
+	const groupHomes = document.getElementById('stats-group-homes');
+	const groupStores = document.getElementById('stats-group-stores');
+	const groupWorkplaces = document.getElementById('stats-group-workplaces');
+	const groupApartments = document.getElementById('stats-group-apartments');
+	
+	[showTotal, showIndividual, groupHomes, groupStores, groupWorkplaces, groupApartments].forEach(el => {
+		if (el) {
+			el.addEventListener('change', renderEarningsChart);
+		}
+	});
+}
+
 // Make functions available globally for onclick handlers
 window.buyProperty = buyProperty;
 window.unlistProperty = unlistProperty;
@@ -5101,6 +5557,8 @@ window.showDedicationModal = showDedicationModal;
 window.openBankModal = openBankModal;
 window.closeBankModal = closeBankModal;
 window.confirmLoanAction = confirmLoanAction;
+window.openStatisticsModal = openStatisticsModal;
+window.closeStatisticsModal = closeStatisticsModal;
 
 // Initialize chat when page loads
 document.addEventListener('DOMContentLoaded', () => {

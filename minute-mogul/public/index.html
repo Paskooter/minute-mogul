@@ -12,6 +12,9 @@
 
 	<title>Minute Mogul</title>
 	<link rel="stylesheet" href="/style.css">
+	
+	<!-- Chart.js for Statistics -->
+	<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
 
 	<!-- Google Analytics -->
 	<script async src="https://www.googletagmanager.com/gtag/js?id=G-61TRKYP2RT"></script>
@@ -178,6 +181,9 @@
 							</button>
 							<button id="bank-button" class="btn btn-marketplace" title="Bank Loans">
 								🏦 Bank
+							</button>
+							<button id="statistics-button" class="btn btn-marketplace" title="Statistics">
+								📊 Statistics
 							</button>
 						</div>
 					</div>
@@ -503,6 +509,85 @@
 					<div class="bank-ineligible-section" id="bank-ineligible-section" style="display: none;">
 						<h3>Not Eligible</h3>
 						<p class="bank-description">You need a net worth of at least $5,000 to borrow from the bank. Build your empire!</p>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Statistics Modal -->
+	<div id="statistics-modal" class="modal" style="display: none;">
+		<div class="modal-content statistics-modal-content">
+			<div class="modal-header">
+				<h2>📊 Property Statistics</h2>
+				<button id="close-statistics" class="close-button">&times;</button>
+			</div>
+			<div class="modal-body">
+				<div class="statistics-controls">
+					<div class="stats-control-section">
+						<h3>View Options</h3>
+						<div class="stats-checkbox-group">
+							<label class="stats-checkbox-label">
+								<input type="checkbox" id="stats-show-total" checked>
+								<span>Show Total Earnings</span>
+							</label>
+							<label class="stats-checkbox-label">
+								<input type="checkbox" id="stats-show-individual" checked>
+								<span>Show Individual Properties</span>
+							</label>
+						</div>
+					</div>
+					
+					<div class="stats-control-section">
+						<h3>Group By Type</h3>
+						<div class="stats-checkbox-group">
+							<label class="stats-checkbox-label">
+								<input type="checkbox" id="stats-group-homes">
+								<span>Group All Homes</span>
+							</label>
+							<label class="stats-checkbox-label">
+								<input type="checkbox" id="stats-group-stores">
+								<span>Group All Stores</span>
+							</label>
+							<label class="stats-checkbox-label">
+								<input type="checkbox" id="stats-group-workplaces">
+								<span>Group All Workplaces</span>
+							</label>
+							<label class="stats-checkbox-label">
+								<input type="checkbox" id="stats-group-apartments">
+								<span>Group All Apartments</span>
+							</label>
+						</div>
+					</div>
+					
+					<div class="stats-control-section">
+						<h3>Filter Properties</h3>
+						<div id="property-selector" class="property-selector">
+							<!-- Individual property checkboxes will be populated here -->
+						</div>
+					</div>
+				</div>
+				
+				<div class="statistics-chart-container">
+					<canvas id="earnings-chart"></canvas>
+				</div>
+				
+				<div class="statistics-summary">
+					<div class="summary-card">
+						<div class="summary-label">7-Day Total</div>
+						<div class="summary-value" id="summary-total">$0</div>
+					</div>
+					<div class="summary-card">
+						<div class="summary-label">Daily Average</div>
+						<div class="summary-value" id="summary-average">$0</div>
+					</div>
+					<div class="summary-card">
+						<div class="summary-label">Best Day</div>
+						<div class="summary-value" id="summary-best">$0</div>
+					</div>
+					<div class="summary-card">
+						<div class="summary-label">Worst Day</div>
+						<div class="summary-value" id="summary-worst">$0</div>
 					</div>
 				</div>
 			</div>
