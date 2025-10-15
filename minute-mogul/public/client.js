@@ -5108,6 +5108,16 @@ function setupBankControls() {
 
 // ===== STATISTICS MODAL =====
 let earningsChart = null;
+let propertyColorMap = new Map(); // Store colors for each property
+
+// Generate distinct colors for properties
+function generateDistinctColor(index, total) {
+	// Use HSL color space for distinct, vibrant colors
+	const hue = (index * 360 / Math.max(total, 1)) % 360;
+	const saturation = 70 + (index % 3) * 10; // Vary saturation for more distinction
+	const lightness = 55 + (index % 2) * 10; // Vary lightness
+	return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+}
 
 function openStatisticsModal() {
 	const modal = document.getElementById('statistics-modal');
@@ -5150,16 +5160,21 @@ function populatePropertySelector() {
 		}
 	}
 	
-	// Clear existing checkboxes
+	// Clear existing checkboxes and color map
 	propertySelector.innerHTML = '';
+	propertyColorMap.clear();
 	
 	if (playerTiles.length === 0) {
 		propertySelector.innerHTML = '<div style="color: var(--text-muted); font-size: 12px;">No properties owned</div>';
 		return;
 	}
 	
-	// Create checkboxes for each property
-	playerTiles.forEach(({ tile, x, y }) => {
+	// Create checkboxes for each property with distinct colors
+	playerTiles.forEach(({ tile, x, y }, index) => {
+		const propertyKey = `${x},${y}`;
+		const color = generateDistinctColor(index, playerTiles.length);
+		propertyColorMap.set(propertyKey, color);
+		
 		const label = document.createElement('label');
 		label.className = 'stats-checkbox-label';
 		
@@ -5168,7 +5183,16 @@ function populatePropertySelector() {
 		checkbox.checked = true;
 		checkbox.dataset.x = x;
 		checkbox.dataset.y = y;
+		checkbox.className = 'stats-property-checkbox';
 		checkbox.addEventListener('change', renderEarningsChart);
+		
+		// Style the checkbox with the property's color
+		checkbox.style.accentColor = color;
+		
+		// Add a color indicator dot
+		const colorDot = document.createElement('span');
+		colorDot.className = 'property-color-dot';
+		colorDot.style.backgroundColor = color;
 		
 		const span = document.createElement('span');
 		const typeEmoji = getTypeEmoji(tile.type);
@@ -5176,6 +5200,7 @@ function populatePropertySelector() {
 		span.textContent = propertyName;
 		
 		label.appendChild(checkbox);
+		label.appendChild(colorDot);
 		label.appendChild(span);
 		propertySelector.appendChild(label);
 	});
@@ -5327,13 +5352,19 @@ function renderEarningsChart() {
 				}
 				
 				const typeEmoji = getTypeEmoji(tile.type);
-				const color = colors[tile.type] || 'rgb(148, 163, 184)';
+				const propertyKey = `${x},${y}`;
+				const color = propertyColorMap.get(propertyKey) || colors[tile.type] || 'rgb(148, 163, 184)';
+				
+				// Convert HSL to rgba for background if needed
+				const bgColor = color.startsWith('hsl') 
+					? color.replace('hsl', 'hsla').replace(')', ', 0.1)')
+					: color.replace('rgb', 'rgba').replace(')', ', 0.1)');
 				
 				datasets.push({
 					label: `${typeEmoji} ${capitalize(tile.type)} (${x},${y}) Lv.${tile.level || 1}`,
 					data: data,
 					borderColor: color,
-					backgroundColor: color.replace('rgb', 'rgba').replace(')', ', 0.1)'),
+					backgroundColor: bgColor,
 					borderWidth: 2,
 					tension: 0.3,
 					fill: false
@@ -5386,23 +5417,31 @@ function renderEarningsChart() {
 		},
 		options: {
 			responsive: true,
-			maintainAspectRatio: true,
+			maintainAspectRatio: false,
+			aspectRatio: window.innerWidth <= 768 ? 1.5 : 2,
 			plugins: {
 				legend: {
-					display: true,
-					position: 'top',
+					display: window.innerWidth <= 768 ? false : true,
+					position: window.innerWidth <= 480 ? 'bottom' : 'top',
 					labels: {
 						color: '#f1f5f9',
 						font: {
-							size: 12
+							size: window.innerWidth <= 480 ? 10 : window.innerWidth <= 768 ? 11 : 12
 						},
-						padding: 15,
-						usePointStyle: true
+						padding: window.innerWidth <= 480 ? 8 : 15,
+						usePointStyle: true,
+						boxWidth: window.innerWidth <= 480 ? 8 : 12
 					}
 				},
 				tooltip: {
 					mode: 'index',
 					intersect: false,
+					titleFont: {
+						size: window.innerWidth <= 480 ? 11 : 12
+					},
+					bodyFont: {
+						size: window.innerWidth <= 480 ? 10 : 11
+					},
 					callbacks: {
 						label: function(context) {
 							let label = context.dataset.label || '';
@@ -5425,8 +5464,9 @@ function renderEarningsChart() {
 					ticks: {
 						color: '#cbd5e1',
 						font: {
-							size: 11
-						}
+							size: window.innerWidth <= 480 ? 9 : window.innerWidth <= 768 ? 10 : 11
+						},
+						maxRotation: window.innerWidth <= 480 ? 45 : 0
 					}
 				},
 				y: {
@@ -5437,9 +5477,13 @@ function renderEarningsChart() {
 					ticks: {
 						color: '#cbd5e1',
 						font: {
-							size: 11
+							size: window.innerWidth <= 480 ? 9 : window.innerWidth <= 768 ? 10 : 11
 						},
 						callback: function(value) {
+							// Abbreviate large numbers on mobile
+							if (window.innerWidth <= 480 && Math.abs(value) >= 1000) {
+								return '$' + (value / 1000).toFixed(1) + 'K';
+							}
 							return '$' + value.toLocaleString();
 						}
 					}
@@ -5542,6 +5586,18 @@ function setupStatisticsControls() {
 		if (el) {
 			el.addEventListener('change', renderEarningsChart);
 		}
+	});
+	
+	// Handle window resize for mobile responsiveness
+	let resizeTimeout;
+	window.addEventListener('resize', () => {
+		clearTimeout(resizeTimeout);
+		resizeTimeout = setTimeout(() => {
+			if (earningsChart && modal && modal.style.display !== 'none') {
+				// Re-render chart with new dimensions
+				renderEarningsChart();
+			}
+		}, 250);
 	});
 }
 
