@@ -24,7 +24,7 @@ function calculateResourceCounts(gridSize) {
 	const totalTiles = gridSize * gridSize;
 	return {
 		numHomes: Math.floor(totalTiles / 5), // 1 home per 5 tiles
-		numStores: Math.floor(totalTiles / 20), // 1 store per 20 tiles
+		numStores: Math.floor(totalTiles / 25), // 1 store per 25 tiles
 		citizenCount: Math.floor(totalTiles / 5) * 1.5 // 1.5x citizens compared to homes
 	};
 }
@@ -272,6 +272,140 @@ function placeTilesRandomly(grid, gridSize, count, type) {
 	}
 }
 
+// Calculate distance from a position to nearest existing store
+function getMinDistanceToStores(grid, gridSize, r, c, existingStores) {
+	if (existingStores.length === 0) return Infinity;
+	
+	let minDist = Infinity;
+	for (const store of existingStores) {
+		const dist = Math.abs(store.r - r) + Math.abs(store.c - c); // Manhattan distance
+		if (dist < minDist) {
+			minDist = dist;
+		}
+	}
+	return minDist;
+}
+
+// Calculate residential density score for a tile (how many homes are nearby)
+function calculateResidentialDensity(grid, gridSize, r, c, searchRadius = 3) {
+	let homeCount = 0;
+	
+	for (let dr = -searchRadius; dr <= searchRadius; dr++) {
+		for (let dc = -searchRadius; dc <= searchRadius; dc++) {
+			const nr = r + dr;
+			const nc = c + dc;
+			
+			if (nr >= 0 && nr < gridSize && nc >= 0 && nc < gridSize) {
+				if (grid[nr][nc].type === 'home') {
+					// Weight by distance - closer homes count more
+					const dist = Math.abs(dr) + Math.abs(dc);
+					const weight = Math.max(0.3, 1.0 - dist * 0.15);
+					homeCount += weight;
+				}
+			}
+		}
+	}
+	
+	return homeCount;
+}
+
+// Place stores strategically near homes and spread out
+function placeStoresStrategically(grid, gridSize, count) {
+	const existingStores = [];
+	let placed = 0;
+	
+	// Minimum distance between stores (scales with grid size)
+	const minStoreDistance = Math.max(3, Math.floor(gridSize / 4));
+	const maxAttempts = gridSize * gridSize * 5; // Prevent infinite loops
+	let attempts = 0;
+	
+	while (placed < count && attempts < maxAttempts) {
+		attempts++;
+		
+		// Generate candidates with varying strategies
+		let candidates = [];
+		
+		// Strategy 1: Find locations near homes (80% of attempts)
+		if (Math.random() < 0.8 || attempts < maxAttempts * 0.5) {
+			for (let i = 0; i < 20; i++) {
+				const r = getRandomIntInclusive(0, gridSize - 1);
+				const c = getRandomIntInclusive(0, gridSize - 1);
+				const tile = grid[r][c];
+				
+				if (tile.type === 'empty') {
+					const distToNearestStore = getMinDistanceToStores(grid, gridSize, r, c, existingStores);
+					const residentialDensity = calculateResidentialDensity(grid, gridSize, r, c);
+					
+					// Score combines distance from other stores and proximity to homes
+					// Higher score is better
+					const spreadScore = Math.min(distToNearestStore, minStoreDistance * 2) / minStoreDistance;
+					const densityScore = residentialDensity;
+					const totalScore = spreadScore * 1.5 + densityScore;
+					
+					candidates.push({ r, c, score: totalScore, distToNearestStore });
+				}
+			}
+		} else {
+			// Strategy 2: Fallback - just find empty spots far from existing stores
+			for (let i = 0; i < 20; i++) {
+				const r = getRandomIntInclusive(0, gridSize - 1);
+				const c = getRandomIntInclusive(0, gridSize - 1);
+				const tile = grid[r][c];
+				
+				if (tile.type === 'empty') {
+					const distToNearestStore = getMinDistanceToStores(grid, gridSize, r, c, existingStores);
+					candidates.push({ r, c, score: distToNearestStore, distToNearestStore });
+				}
+			}
+		}
+		
+		// Sort candidates by score (descending)
+		candidates.sort((a, b) => b.score - a.score);
+		
+		// Try to place at best candidate
+		for (const candidate of candidates) {
+			// Relax minimum distance requirement as attempts increase
+			const relaxedMinDistance = attempts > maxAttempts * 0.7 
+				? Math.max(2, minStoreDistance * 0.6)
+				: minStoreDistance;
+			
+			if (candidate.distToNearestStore >= relaxedMinDistance) {
+				const tile = grid[candidate.r][candidate.c];
+				
+				// Double-check tile is still empty
+				if (tile.type === 'empty') {
+					tile.type = 'store';
+					tile.ownerId = 'natural';
+					
+					// Initialize land and building values separately
+					tile.landValue = DEFAULT_VALUES.empty.value;
+					tile.buildingValue = DEFAULT_VALUES.store.value;
+					tile.value = tile.landValue + tile.buildingValue;
+					
+					tile.baseValue = DEFAULT_VALUES.store.value;
+					tile.rent = DEFAULT_VALUES.store.rent;
+					tile.level = 1;
+					tile.markup = 20; // 20%
+					
+					// Auto-list city-owned properties for sale at market value
+					tile.isListed = true;
+					tile.askingPrice = tile.value;
+					
+					// City-owned buildings are pre-existing
+					tile.builtDay = null;
+					tile.lastUpgradedDay = null;
+					
+					existingStores.push({ r: candidate.r, c: candidate.c });
+					placed++;
+					break;
+				}
+			}
+		}
+	}
+	
+	return placed;
+}
+
 function initializeGameState(gameStateObj = null) {
 	const state = gameStateObj || gameState;
 	
@@ -285,8 +419,9 @@ function initializeGameState(gameStateObj = null) {
 	state.grid = createEmptyGrid(gridSize);
 	state.heatmap = createEmptyHeatmap(gridSize);
 
+	// Place homes first, then place stores strategically near residential areas
 	placeTilesRandomly(state.grid, gridSize, resources.numHomes, 'home');
-	placeTilesRandomly(state.grid, gridSize, resources.numStores, 'store');
+	placeStoresStrategically(state.grid, gridSize, resources.numStores);
 
 	// initialize citizens
 	state.citizens = [];
@@ -509,7 +644,7 @@ function calculateTileValueMultiplier(tile, r, c, gameStateObj = null) {
 		// This means $50 daily profit = 2x value, $100 daily profit = 3x value, etc.
 		// Don't count first $15 in avgEarnings
 		const profitMultiplier = 1.0 + Math.max(0, (avgEarnings - 15) / 50);
-		multiplier *= Math.min(5.0, profitMultiplier); // Cap at 5x multiplier for extreme cases
+		multiplier *= Math.min(50.0, profitMultiplier); // Cap at 50x multiplier for extreme cases
 		
 		// Penalty for losing money
 		if (avgEarnings < 0) {

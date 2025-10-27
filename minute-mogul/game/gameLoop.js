@@ -281,8 +281,9 @@ function evaluateHomeMoveOpportunity(citizen, currentCash, gameState) {
 	const currentHome = getTile(currentR, currentC, gameState);
 	if (!currentHome) return false;
 	
-	// Calculate current home's desirability with current allowance
-	const currentScore = calculateHomeDesirabilityScore(currentR, currentC, currentHome, citizen.dailyAllowance, gameState);
+	// Calculate current home's desirability with ALLOWANCE_MIN (what they'd have if they stayed)
+	// This creates a fair comparison - both current and alternatives use the same baseline
+	const currentScore = calculateHomeDesirabilityScore(currentR, currentC, currentHome, ALLOWANCE_MIN, gameState);
 	
 	// Find all available alternative homes
 	let bestAlternative = null;
@@ -298,8 +299,12 @@ function evaluateHomeMoveOpportunity(citizen, currentCash, gameState) {
 				const altScore = calculateHomeDesirabilityScore(r, c, tile, ALLOWANCE_MIN, gameState);
 
 				// Only consider if significantly better (to account for disruption of moving)
-				// Higher threshold for citizens with higher allowances (they have more to lose)
-				const moveThreshold = 10 + Math.max(0, (citizen.dailyAllowance - ALLOWANCE_MIN) * 0.5);
+				// Much higher threshold to account for:
+				// 1. Loss of built-up allowance (they lose all progress above $20)
+				// 2. Risk of not being able to afford rent initially
+				// 3. Disruption cost of moving
+				const allowanceLoss = Math.max(0, citizen.dailyAllowance - ALLOWANCE_MIN);
+				const moveThreshold = 30 + (allowanceLoss * 3); // Base 30 + 3x their allowance loss
 				if (altScore > bestScore + moveThreshold) {
 					bestScore = altScore;
 					bestAlternative = { r, c, tile, score: altScore };
@@ -316,8 +321,12 @@ function evaluateHomeMoveOpportunity(citizen, currentCash, gameState) {
 						const altScore = calculateHomeDesirabilityScore(r, c, tile, ALLOWANCE_MIN, gameState, unitIndex);
 
 						// Only consider if significantly better (to account for disruption of moving)
-						// Higher threshold for citizens with higher allowances (they have more to lose)
-						const moveThreshold = 10 + Math.max(0, (citizen.dailyAllowance - ALLOWANCE_MIN) * 0.5);
+						// Much higher threshold to account for:
+						// 1. Loss of built-up allowance (they lose all progress above $20)
+						// 2. Risk of not being able to afford rent initially
+						// 3. Disruption cost of moving
+						const allowanceLoss = Math.max(0, citizen.dailyAllowance - ALLOWANCE_MIN);
+						const moveThreshold = 30 + (allowanceLoss * 3); // Base 30 + 3x their allowance loss
 						if (altScore > bestScore + moveThreshold) {
 							bestScore = altScore;
 							bestAlternative = { r, c, tile, score: altScore, unitIndex, isApartment: true };
@@ -329,6 +338,29 @@ function evaluateHomeMoveOpportunity(citizen, currentCash, gameState) {
 	}
 	
 	if (bestAlternative) {
+		// Critical affordability check: Can they afford the new rent with ALLOWANCE_MIN?
+		// Calculate the actual rent they'll pay at the new location
+		const { multiplier } = computeMonopolyInfo(bestAlternative.r, bestAlternative.c, gameState);
+		let newRent = bestAlternative.isApartment 
+			? Math.floor(bestAlternative.tile.unitRents[bestAlternative.unitIndex] * multiplier)
+			: Math.floor(bestAlternative.tile.rent * multiplier);
+		
+		// Apply market conditions to rent (same as actual rent payment)
+		if (gameState.marketConditions.housingCrisis) {
+			newRent = Math.floor(newRent * 1.1);
+		}
+		if (gameState.currentEvent && gameState.currentEvent.type === 'recession') {
+			newRent = Math.floor(newRent * 1.2);
+		}
+		
+		// If they can't afford it with ALLOWANCE_MIN, don't move!
+		if (newRent > ALLOWANCE_MIN) {
+			if (citizen.id <= 'cit-3') {
+				if (process.env.DEBUG === 'TRUE') console.log(`[Day ${gameState.day}] ${citizen.id}: Move rejected - can't afford new rent $${newRent} with reset allowance $${ALLOWANCE_MIN}`);
+			}
+			return false;
+		}
+		
 		// Double-check that the target home is still vacant (race condition protection)
 		const targetTile = getTile(bestAlternative.r, bestAlternative.c, gameState);
 
@@ -589,7 +621,7 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 	// Calculate final leaderboard before ending
 	const scores = [];
 	for (const pid of Object.keys(gameState.players)) {
-		const netWorth = calculatePlayerNetWorth(pid, gameState);
+		const baseNetWorth = calculatePlayerNetWorth(pid, gameState);
 		let propertyValue = 0;
 		const gridSize = gameState.gridSize || 10;
 		for (let r = 0; r < gridSize; r += 1) {
@@ -601,8 +633,9 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 			const cash = gameState.players[pid].cash || 0;
 			const debt = gameState.players[pid].debt || 0;
 			
-			// Include City Hall contributions in net worth
+			// Include City Hall contributions in net worth for leaderboard
 			const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
+			const netWorth = baseNetWorth + cityHallContributions;
 			
 			scores.push({ 
 				playerId: pid, 
@@ -1007,7 +1040,7 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 
 									// calculate value based on earnings (store value)
 									/*const sum = t.earnHistory.reduce((s, v) => s + (Number(v) || 0), 0);
-									const avg = t.earnHistory.length ? sum / t.earnHistory.length : 0;
+											const avg = t.earnHistory.length ? sum / t.earnHistory.length : 0;
 									t.value = Math.round(Math.min(4000, Math.max(300, avg * 12 + (t.level || 1) * 80)));*/
 								  
 							}
@@ -1028,43 +1061,49 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 					}
 			}
 
-			// Process daily loan interest payments
-			for (const pid of Object.keys(gameState.players)) {
-				const player = gameState.players[pid];
-				if (player.debt && player.debt > 0) {
-					const interestAmount = calculateDailyInterest(pid, gameState);
+		// Process daily loan interest payments
+		for (const pid of Object.keys(gameState.players)) {
+			const player = gameState.players[pid];
+			if (player.debt && player.debt > 0) {
+				const interestAmount = calculateDailyInterest(pid, gameState);
+				
+				if (interestAmount > 0) {
+					const availableCash = player.cash || 0;
 					
-					if (interestAmount > 0) {
-						const earnings = gameState.dailyEarnings[pid];
-						const totalEarnings = earnings ? (earnings.total || 0) : 0;
+					// Track interest in daily earnings
+					if (!gameState.dailyEarnings[pid]) {
+						gameState.dailyEarnings[pid] = { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
+					}
+					gameState.dailyEarnings[pid].loanInterest = interestAmount;
+					
+					if (availableCash >= interestAmount) {
+						// Player has enough cash to pay full interest
+						player.cash -= interestAmount;
+						player.totalInterestPaid = (player.totalInterestPaid || 0) + interestAmount;
 						
-						if (totalEarnings >= interestAmount) {
-							// Deduct interest from earnings
-							player.cash -= interestAmount;
-							player.totalInterestPaid = (player.totalInterestPaid || 0) + interestAmount;
-							
-							// Track interest as a cost in daily earnings
-							if (!gameState.dailyEarnings[pid]) {
-								gameState.dailyEarnings[pid] = { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
-							}
-							gameState.dailyEarnings[pid].loanInterest = interestAmount;
-						} else {
-							// Not enough earnings to cover interest - add to debt
-							const unpaidInterest = interestAmount - Math.max(0, totalEarnings);
-							player.debt += unpaidInterest;
-							player.cash -= Math.max(0, totalEarnings); // Pay what we can
-							player.totalInterestPaid = (player.totalInterestPaid || 0) + Math.max(0, totalEarnings);
-							
-							// Track interest as a cost
-							if (!gameState.dailyEarnings[pid]) {
-								gameState.dailyEarnings[pid] = { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
-							}
-							gameState.dailyEarnings[pid].loanInterest = interestAmount;
-							gameState.dailyEarnings[pid].unpaidInterest = unpaidInterest;
+						if (process.env.DEBUG === 'TRUE') {
+							console.log(`[GameLoop] Player ${pid} paid $${interestAmount} interest from cash (remaining: $${player.cash})`);
+						}
+					} else {
+						// Not enough cash - pay what they can and add remainder to debt
+						const cashPayment = availableCash;
+						const unpaidInterest = interestAmount - cashPayment;
+						
+						if (cashPayment > 0) {
+							player.cash -= cashPayment;
+							player.totalInterestPaid = (player.totalInterestPaid || 0) + cashPayment;
+						}
+						
+						player.debt += unpaidInterest;
+						gameState.dailyEarnings[pid].unpaidInterest = unpaidInterest;
+						
+						if (process.env.DEBUG === 'TRUE') {
+							console.log(`[GameLoop] Player ${pid} paid $${cashPayment} interest from cash, $${unpaidInterest} added to debt (new debt: $${player.debt})`);
 						}
 					}
 				}
 			}
+		}
 			
 			// Check for foreclosures
 			for (const pid of Object.keys(gameState.players)) {
@@ -1159,28 +1198,29 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 					}
 				}
 			}
-			
-			// finalize player totals and compute leaderboard by net worth (cash + tile values)
-			for (const pid of Object.keys(gameState.players)) {
-					const e = gameState.dailyEarnings[pid] || { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
+
+    // finalize player totals and compute leaderboard by net worth (cash + tile values)
+    for (const pid of Object.keys(gameState.players)) {
+        const e = gameState.dailyEarnings[pid] || { rent: 0, storeProfit: 0, storeCosts: 0, homeCosts: 0 };
 					e.total = (e.rent || 0) + (e.storeProfit || 0) - (e.storeCosts || 0) - (e.homeCosts || 0) - (e.loanInterest || 0);
-					gameState.dailyEarnings[pid] = e;
-			}
-			const scores = [];
-			for (const pid of Object.keys(gameState.players)) {
-					const netWorth = calculatePlayerNetWorth(pid, gameState);
-					let propertyValue = 0;
-					for (let r = 0; r < gridSize; r += 1) {
-							for (let c = 0; c < gridSize; c += 1) {
-									const t = getTile(r, c, gameState);
-									if (t && t.ownerId === pid) propertyValue += (t.value || 0);
-							}
-					}
-					const cash = gameState.players[pid].cash || 0;
+        gameState.dailyEarnings[pid] = e;
+    }
+    const scores = [];
+    for (const pid of Object.keys(gameState.players)) {
+					const baseNetWorth = calculatePlayerNetWorth(pid, gameState);
+        let propertyValue = 0;
+        for (let r = 0; r < gridSize; r += 1) {
+            for (let c = 0; c < gridSize; c += 1) {
+                const t = getTile(r, c, gameState);
+                if (t && t.ownerId === pid) propertyValue += (t.value || 0);
+            }
+        }
+        const cash = gameState.players[pid].cash || 0;
 					const debt = gameState.players[pid].debt || 0;
 					
-					// Include City Hall contributions in net worth
+					// Include City Hall contributions in net worth for leaderboard
 					const cityHallContributions = gameState.cityHall?.contributors?.[pid]?.totalContributed || 0;
+					const netWorth = baseNetWorth + cityHallContributions;
 					
 					scores.push({ 
 						playerId: pid, 
@@ -1190,17 +1230,17 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 						cityHallContributions,
 						debt
 					});
-			}
-			scores.sort((a, b) => b.netWorth - a.netWorth);
-			gameState.leaderboard = scores.slice(0, 20);
+    }
+    scores.sort((a, b) => b.netWorth - a.netWorth);
+    gameState.leaderboard = scores.slice(0, 20);
 
-			// Update market conditions and property values
-			updateMarketConditions(gameState);
-			updateHeatmap(gameState);
-			
-			// Process City Hall tier progression
-			processCityHallTiers(gameState);
-			
+    // Update market conditions and property values
+    updateMarketConditions(gameState);
+    updateHeatmap(gameState);
+    
+    // Process City Hall tier progression
+    processCityHallTiers(gameState);
+    
 	// Recompute monopoly flags for visuals
 	recomputeMonopolyFlags(gameState);
 

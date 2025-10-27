@@ -93,7 +93,8 @@ class MinuteMogul3DRenderer {
         this.cameraRotation = Math.PI / 4; // 45 degrees
         this.cameraElevation = Math.PI / 3.5; // ~40 degrees
         this.minZoom = 3;
-        this.maxZoom = 20;
+        // Set initial max zoom based on default grid size (10x10 = 20)
+        this.maxZoom = 20 * (this.gridSize / 10);
         
         // Default camera position (isometric diagonal view)
         this.defaultCameraRotation = Math.PI / 4; // 45 degrees
@@ -224,7 +225,7 @@ class MinuteMogul3DRenderer {
             // Create scene
             this.scene = new THREE.Scene();
             this.scene.background = new THREE.Color(0x334155); // Lighter blue-gray for brighter scene
-            this.scene.fog = new THREE.Fog(0x334155, 25, 40);
+            //this.scene.fog = new THREE.Fog(0x334155, 25, 40);
             
             // Create orthographic camera for isometric view
             const aspect = this.container.clientWidth / this.container.clientHeight;
@@ -298,15 +299,29 @@ class MinuteMogul3DRenderer {
      */
     setGridSize(newGridSize) {
         if (this.gridSize === newGridSize) return; // No change needed
-        
+
         const oldGridSize = this.gridSize;
         this.gridSize = newGridSize;
-        
+
+        // Adjust max zoom based on grid size
+        // 15x15: max zoom 25, 20x20: max zoom 30, other sizes scale proportionally
+        if (newGridSize === 15) {
+            this.maxZoom = 25;
+        } else if (newGridSize === 20) {
+            this.maxZoom = 30;
+        } else {
+            // Scale proportionally: 20 for 10x10, so for other sizes: 20 * (newGridSize / 10)
+            this.maxZoom = 20 * (newGridSize / 10);
+        }
+
         // Adjust camera distance based on grid size
         // Larger grids need more distance to see everything
         // Base distance: 15 for 10x10, scale proportionally
         this.cameraDistance = 15 * (newGridSize / 10);
-        
+
+        // Ensure current camera distance doesn't exceed new max zoom
+        this.cameraDistance = Math.max(this.minZoom, Math.min(this.maxZoom, this.cameraDistance));
+
         // Update camera target to center of new grid
         this.cameraTarget.set(newGridSize / 2, 0, newGridSize / 2);
         this.updateCameraPosition();
@@ -1744,6 +1759,9 @@ class MinuteMogul3DRenderer {
         if (event.button === 0) { // Left click - pan
             this.isDragging = true;
             this.isRotating = false;
+            
+            // Store the world position under the cursor for pan-under-cursor behavior
+            this.dragStartWorldPos = this.getWorldPositionUnderCursor(event.clientX, event.clientY);
         } else if (event.button === 2) { // Right click - rotate or toggle camera view
             // Check for double-right-click
             const currentTime = Date.now();
@@ -1794,29 +1812,27 @@ class MinuteMogul3DRenderer {
                 this.wasDragging = true;
             }
 
-            // Calculate zoom-adjusted pan speed
-            const frustumSize = this.cameraDistance * 0.75;
-            const viewportHeight = this.container.clientHeight;
-            const worldUnitsPerPixel = frustumSize / viewportHeight;
-
-            // Pan the camera using camera-aware vectors
-            const forward = this.getCameraForwardVector();
-            const right = this.getCameraRightVector();
-
-            // Transform screen-space movement to world-space
-            // Horizontal mouse movement = strafe left/right
-            // Vertical mouse movement = move forward/backward
-            const moveRight = -deltaX * worldUnitsPerPixel;
-            const moveForward = deltaY * worldUnitsPerPixel;
-
-            this.cameraTarget.x += right.x * moveRight + forward.x * moveForward;
-            this.cameraTarget.z += right.z * moveRight + forward.z * moveForward;
-
-            // Clamp to grid bounds
-            this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
-            this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
-
-            this.updateCameraPosition();
+            // Pan-under-cursor behavior: adjust camera so the world point stays under cursor
+            if (this.dragStartWorldPos) {
+                // Get the world position that would currently be under the cursor
+                const currentWorldPos = this.getWorldPositionUnderCursor(event.clientX, event.clientY);
+                
+                if (currentWorldPos) {
+                    // Calculate the offset between where we started and where cursor is now pointing
+                    const offsetX = this.dragStartWorldPos.x - currentWorldPos.x;
+                    const offsetZ = this.dragStartWorldPos.z - currentWorldPos.z;
+                    
+                    // Apply the offset to camera target
+                    this.cameraTarget.x += offsetX;
+                    this.cameraTarget.z += offsetZ;
+                    
+                    // Clamp to grid bounds
+                    this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
+                    this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
+                    
+                    this.updateCameraPosition();
+                }
+            }
 
             this.lastMousePos = { x: event.clientX, y: event.clientY };
         } else if (this.isRotating) {
@@ -1972,6 +1988,9 @@ class MinuteMogul3DRenderer {
                 x: this.touches[0].clientX, 
                 y: this.touches[0].clientY 
             };
+            
+            // Store the world position under the touch for pan-under-cursor behavior
+            this.dragStartWorldPos = this.getWorldPositionUnderCursor(this.touches[0].clientX, this.touches[0].clientY);
         } else if (this.touches.length === 2) {
             this.isDragging = false;
             this.isPinching = true;
@@ -2016,26 +2035,27 @@ class MinuteMogul3DRenderer {
                 this.wasDragging = true;
             }
 
-            // Calculate zoom-adjusted pan speed
-            const frustumSize = this.cameraDistance * 0.75;
-            const viewportHeight = this.container.clientHeight;
-            const worldUnitsPerPixel = frustumSize / viewportHeight;
-            
-            // Pan the camera using camera-aware vectors
-            const forward = this.getCameraForwardVector();
-            const right = this.getCameraRightVector();
-            
-            // Transform screen-space movement to world-space
-            const moveRight = -deltaX * worldUnitsPerPixel;
-            const moveForward = deltaY * worldUnitsPerPixel;
-            
-            this.cameraTarget.x += right.x * moveRight + forward.x * moveForward;
-            this.cameraTarget.z += right.z * moveRight + forward.z * moveForward;
-            
-            this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
-            this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
-            
-            this.updateCameraPosition();
+            // Pan-under-cursor behavior: adjust camera so the world point stays under touch
+            if (this.dragStartWorldPos) {
+                // Get the world position that would currently be under the touch
+                const currentWorldPos = this.getWorldPositionUnderCursor(this.touches[0].clientX, this.touches[0].clientY);
+                
+                if (currentWorldPos) {
+                    // Calculate the offset between where we started and where touch is now pointing
+                    const offsetX = this.dragStartWorldPos.x - currentWorldPos.x;
+                    const offsetZ = this.dragStartWorldPos.z - currentWorldPos.z;
+                    
+                    // Apply the offset to camera target
+                    this.cameraTarget.x += offsetX;
+                    this.cameraTarget.z += offsetZ;
+                    
+                    // Clamp to grid bounds
+                    this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
+                    this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
+                    
+                    this.updateCameraPosition();
+                }
+            }
             
             this.lastMousePos = { 
                 x: this.touches[0].clientX, 
@@ -2235,6 +2255,41 @@ class MinuteMogul3DRenderer {
                 object = object.parent;
             }
             return object.userData.tileData ? object : null;
+        }
+        
+        return null;
+    }
+    
+    /**
+     * Get world position under cursor by raycasting to ground plane
+     * This enables "pan under cursor" behavior where the world point stays under the cursor
+     * @param {number} clientX - Screen X coordinate
+     * @param {number} clientY - Screen Y coordinate
+     * @returns {Object|null} - {x, z} world position or null if no intersection
+     */
+    getWorldPositionUnderCursor(clientX, clientY) {
+        // Convert screen coordinates to normalized device coordinates
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const mouseX = ((clientX - rect.left) / rect.width) * 2 - 1;
+        const mouseY = -((clientY - rect.top) / rect.height) * 2 + 1;
+        
+        // Create a raycaster from the mouse position
+        const tempMouse = new THREE.Vector2(mouseX, mouseY);
+        this.raycaster.setFromCamera(tempMouse, this.camera);
+        
+        // Create a ground plane at y=0
+        const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const intersectionPoint = new THREE.Vector3();
+        
+        // Raycast to the ground plane
+        const ray = this.raycaster.ray;
+        const didIntersect = ray.intersectPlane(groundPlane, intersectionPoint);
+        
+        if (didIntersect) {
+            return {
+                x: intersectionPoint.x,
+                z: intersectionPoint.z
+            };
         }
         
         return null;

@@ -1372,6 +1372,10 @@ function appendTileControls(container, state, tile) {
 		btn.setAttribute('data-tile-id', tile.id);
 		btn.textContent = tile.ownerId === 'natural' ? 'Buy from City' : 'Buy';
 		btn.addEventListener('click', () => {
+			if (isInputBlocked()) {
+				Toast.show('Game is paused', 'warning', { ttl: 2000 });
+				return;
+			}
 			socket.emit('buyTile', { tileId: tile.id });
 			gaTracker.trackBuildingAction('buy', 'tile', tile.value, tile.id);
 		});
@@ -1390,6 +1394,10 @@ function appendTileControls(container, state, tile) {
 		buildHome.textContent = `Build Home - $${HOME_BUILD_COST}`;
         buildHome.classList.add('build-home-button');
 		buildHome.addEventListener('click', () => {
+			if (isInputBlocked()) {
+				Toast.show('Game is paused', 'warning', { ttl: 2000 });
+				return;
+			}
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'home' });
 			gaTracker.trackBuildingAction('build', 'home', HOME_BUILD_COST, tile.id);
 		});
@@ -1402,6 +1410,10 @@ function appendTileControls(container, state, tile) {
 		buildStore.style.marginLeft = '8px';
 		buildStore.textContent = `Build Store - $${STORE_BUILD_COST}`;
 		buildStore.addEventListener('click', () => {
+			if (isInputBlocked()) {
+				Toast.show('Game is paused', 'warning', { ttl: 2000 });
+				return;
+			}
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'store' });
 			gaTracker.trackBuildingAction('build', 'store', STORE_BUILD_COST, tile.id);
 		});
@@ -1414,6 +1426,10 @@ function appendTileControls(container, state, tile) {
 		buildWorkplace.style.marginLeft = '8px';
 		buildWorkplace.textContent = `Build Workplace - $${WORKPLACE_BUILD_COST}`;
 		buildWorkplace.addEventListener('click', () => {
+			if (isInputBlocked()) {
+				Toast.show('Game is paused', 'warning', { ttl: 2000 });
+				return;
+			}
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'workplace' });
 			gaTracker.trackBuildingAction('build', 'workplace', WORKPLACE_BUILD_COST, tile.id);
 		});
@@ -1427,6 +1443,10 @@ function appendTileControls(container, state, tile) {
 		buildApartment.style.background = 'var(--accent-orange)';
 		buildApartment.textContent = '🏘️ Build Apartment - $2500';
 		buildApartment.addEventListener('click', () => {
+			if (isInputBlocked()) {
+				Toast.show('Game is paused', 'warning', { ttl: 2000 });
+				return;
+			}
 			socket.emit('buildOnTile', { tileId: tile.id, buildingType: 'apartment' });
 			gaTracker.trackBuildingAction('build', 'apartment', 2500, tile.id);
 		});
@@ -1448,6 +1468,10 @@ function appendTileControls(container, state, tile) {
 			dedicateBtn.style.background = 'var(--accent-purple)';
 			dedicateBtn.textContent = '🏗️ Dedicate for City Hall';
 			dedicateBtn.addEventListener('click', () => {
+				if (isInputBlocked()) {
+					Toast.show('Game is paused', 'warning', { ttl: 2000 });
+					return;
+				}
 				showDedicationModal(tile.id);
 				gaTracker.trackBuildingAction('dedicate', 'city_hall', 1000, tile.id);
 			});
@@ -2446,56 +2470,112 @@ function createWaitingRoomHTML() {
     const waitingRoom = document.createElement('div');
     waitingRoom.id = 'waiting-room';
     waitingRoom.innerHTML = `
-        <div class="waiting-room-container">
-            <div class="room-header">
-                <h2 id="room-title">Room: Loading...</h2>
-                <div class="room-code">Code: <span id="room-code-display">${currentRoomId}</span></div>
-            </div>
-            
-            <div class="room-info">
-                <div class="info-item">
-                    <span class="info-label">Players:</span>
-                    <span id="player-count">0/8</span>
+        <div class="waiting-room-backdrop">
+            <div class="waiting-room-container">
+                <!-- Prominent Countdown Banner (shown when countdown active) -->
+                <div id="countdown-display" class="countdown-banner" style="display: none;">
+                    <div class="countdown-icon">⏰</div>
+                    <div class="countdown-content">
+                        <div class="countdown-text">Game Starting In</div>
+                        <div class="countdown-number">10</div>
+                    </div>
+                    <div class="countdown-pulse"></div>
                 </div>
-                <div class="info-item">
-                    <span class="info-label">Duration:</span>
-                    <span id="game-duration">Free Play</span>
+                
+                <!-- Room Header -->
+                <div class="room-header">
+                    <div class="room-title-section">
+                        <h2 id="room-title">🏢 Loading Room...</h2>
+                        <div class="room-code-badge">
+                            <span class="code-label">Room Code</span>
+                            <span class="code-value" id="room-code-display">Loading...</span>
+                        </div>
+                    </div>
                 </div>
-                <div class="info-item">
-                    <span class="info-label">Host:</span>
-                    <span id="room-host">Loading...</span>
+                
+                <!-- Main Content Grid -->
+                <div class="waiting-room-content">
+                    <!-- Left Column: Room Info & Players -->
+                    <div class="waiting-room-left">
+                        <div class="room-info-card">
+                            <h3 class="card-title">📋 Game Settings</h3>
+                            <div class="room-info-grid">
+                                <div class="info-item">
+                                    <span class="info-icon">👥</span>
+                                    <div class="info-content">
+                                        <span class="info-label">Players</span>
+                                        <span class="info-value" id="player-count">0/8</span>
+                                    </div>
+                                </div>
+                                <div class="info-item">
+                                    <span class="info-icon">⏱️</span>
+                                    <div class="info-content">
+                                        <span class="info-label">Duration</span>
+                                        <span class="info-value" id="game-duration">Free Play</span>
+                                    </div>
+                                </div>
+                                <div class="info-item hidden">
+                                    <span class="info-icon">👑</span>
+                                    <div class="info-content">
+                                        <span class="info-label">Host</span>
+                                        <span class="info-value" id="room-host">Loading...</span>
+                                    </div>
+                                </div>
+                                <div class="info-item" id="mid-game-joins-info" style="display: none;">
+                                    <span class="info-icon">🚪</span>
+                                    <div class="info-content">
+                                        <span class="info-label">Mid-Game Joins</span>
+                                        <span class="info-value" id="mid-game-joins-status">No</span>
+                                    </div>
+                                </div>
+                                <div class="info-item">
+                                    <span class="info-icon">🎯</span>
+                                    <div class="info-content">
+                                        <span class="info-label">Grid Size</span>
+                                        <span class="info-value" id="grid-size-display">10×10</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="players-card">
+                            <h3 class="card-title">👥 Players in Lobby</h3>
+                            <div id="players-container" class="players-grid"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- Right Column: Chat -->
+                    <div class="waiting-room-right">
+                        <div class="chat-card">
+                            <h3 class="card-title">💬 Room Chat</h3>
+                            <div id="waiting-room-chat-messages" class="chat-messages"></div>
+                            <div class="chat-input-wrapper">
+                                <div class="chat-input-container">
+                                    <input type="text" id="waiting-room-chat-input" class="chat-input" placeholder="Say hello to your opponents..." maxlength="150">
+                                    <button id="waiting-room-chat-send" class="btn btn-primary chat-send-btn">
+                                        <span class="btn-text">Send</span>
+                                        <span class="btn-icon">📤</span>
+                                    </button>
+                                </div>
+                                <div class="chat-counter">
+                                    <span id="waiting-room-char-count">0</span>/150
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-                <div class="info-item" id="mid-game-joins-info" style="display: none;">
-                    <span class="info-label">Mid-Game Joins:</span>
-                    <span id="mid-game-joins-status">No</span>
+                
+                <!-- Bottom Controls -->
+                <div class="room-controls">
+                    <button id="start-game-btn" class="btn btn-primary btn-large" style="display: none;">
+                        <span class="btn-icon">🚀</span>
+                        <span class="btn-text">Start Game</span>
+                    </button>
+                    <button id="leave-room-btn" class="btn btn-secondary btn-large">
+                        <span class="btn-icon">🚪</span>
+                        <span class="btn-text">Leave Room</span>
+                    </button>
                 </div>
-            </div>
-            
-            <div class="players-list">
-                <h3>Players in Room</h3>
-                <div id="players-container"></div>
-            </div>
-            
-            <div class="waiting-room-chat">
-                <h3>Room Chat</h3>
-                <div id="waiting-room-chat-messages" class="chat-messages"></div>
-                <div class="chat-input-container">
-                    <input type="text" id="waiting-room-chat-input" class="chat-input" placeholder="Type a message... (150 chars max)" maxlength="150">
-                    <button id="waiting-room-chat-send" class="btn btn-primary chat-send-btn">Send</button>
-                </div>
-                <div class="chat-counter">
-                    <span id="waiting-room-char-count">0</span>/150
-                </div>
-            </div>
-            
-            <div class="room-controls">
-                <button id="start-game-btn" class="btn btn-primary" style="display: none;">Start Game</button>
-                <button id="leave-room-btn" class="btn btn-secondary">Leave Room</button>
-            </div>
-            
-            <div id="countdown-display" class="countdown" style="display: none;">
-                <div class="countdown-text">Game starting in</div>
-                <div class="countdown-number">10</div>
             </div>
         </div>
     `;
@@ -2509,149 +2589,344 @@ function createWaitingRoomHTML() {
             left: 0;
             width: 100%;
             height: 100%;
-            background: var(--primary-bg);
             z-index: 1000;
             display: flex;
             align-items: center;
             justify-content: center;
         }
         
+        .waiting-room-backdrop {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, rgba(20, 20, 30, 0.95), rgba(30, 30, 45, 0.95));
+            backdrop-filter: blur(10px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
         .waiting-room-container {
             background: var(--secondary-bg);
-            border-radius: 12px;
-            padding: 30px;
-            max-width: 600px;
-            width: 90%;
+            border-radius: 16px;
+            padding: 0;
+            max-width: 1100px;
+            width: 100%;
             max-height: calc(100vh - 40px);
-            overflow-y: auto;
+            overflow: hidden;
+            border: 2px solid var(--border-color);
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+            display: flex;
+            flex-direction: column;
+        }
+        
+        /* Prominent Countdown Banner */
+        .countdown-banner {
+            background: linear-gradient(135deg, #ff6b6b 0%, #ee5a6f 100%);
+            padding: 20px 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            position: relative;
+            overflow: hidden;
+            border-bottom: 3px solid rgba(255, 255, 255, 0.3);
+            animation: countdownPulse 2s ease-in-out infinite;
+        }
+        
+        @keyframes countdownPulse {
+            0%, 100% { box-shadow: 0 0 20px rgba(255, 107, 107, 0.5); }
+            50% { box-shadow: 0 0 40px rgba(255, 107, 107, 0.8); }
+        }
+        
+        .countdown-pulse {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: radial-gradient(circle at center, rgba(255, 255, 255, 0.2) 0%, transparent 70%);
+            animation: pulse 2s ease-in-out infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 0.3; transform: scale(1); }
+            50% { opacity: 0.6; transform: scale(1.05); }
+        }
+        
+        .countdown-icon {
+            font-size: 48px;
+            animation: swing 1s ease-in-out infinite;
+            z-index: 1;
+        }
+        
+        @keyframes swing {
+            0%, 100% { transform: rotate(-10deg); }
+            50% { transform: rotate(10deg); }
+        }
+        
+        .countdown-content {
+            z-index: 1;
             text-align: center;
-            border: 1px solid var(--border-color);
+        }
+        
+        .countdown-text {
+            font-size: 20px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.95);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            margin-bottom: 5px;
+            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+        }
+        
+        .countdown-number {
+            font-size: 64px;
+            font-weight: 900;
+            color: white;
+            line-height: 1;
+            text-shadow: 0 4px 8px rgba(0, 0, 0, 0.4);
+            font-family: 'Arial Black', sans-serif;
+        }
+        
+        /* Room Header */
+        .room-header {
+            padding: 25px 30px;
+            background: linear-gradient(135deg, var(--primary-bg) 0%, var(--surface-bg) 100%);
+            border-bottom: 1px solid var(--border-color);
+        }
+        
+        .room-title-section {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 15px;
         }
         
         .room-header h2 {
             color: var(--text-primary);
-            margin-bottom: 10px;
+            margin: 0;
+            font-size: 28px;
+            font-weight: 700;
         }
         
-        .room-code {
-            color: var(--text-muted);
-            font-size: 18px;
-            font-weight: bold;
-            margin-bottom: 20px;
-        }
-        
-        .room-info {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-            gap: 15px;
-            margin-bottom: 30px;
-            padding: 20px;
-            background: var(--primary-bg);
+        .room-code-badge {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: var(--accent-color);
+            padding: 8px 20px;
             border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        }
+        
+        .code-label {
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        
+        .code-value {
+            color: white;
+            font-size: 20px;
+            font-weight: 900;
+            letter-spacing: 2px;
+            font-family: 'Courier New', monospace;
+        }
+        
+        /* Main Content Grid */
+        .waiting-room-content {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            padding: 20px;
+            overflow-y: auto;
+            flex: 1;
+        }
+        
+        .waiting-room-left,
+        .waiting-room-right {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        
+        /* Card Styles */
+        .room-info-card,
+        .players-card,
+        .chat-card {
+            background: var(--primary-bg);
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid var(--border-color);
+        }
+        
+        .card-title {
+            color: var(--text-primary);
+            margin: 0 0 15px 0;
+            font-size: 18px;
+            font-weight: 600;
+        }
+        
+        /* Room Info Grid */
+        .room-info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
         }
         
         .info-item {
             display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px;
+            background: var(--secondary-bg);
+            border-radius: 8px;
+            border: 1px solid var(--surface-bg);
+        }
+        
+        .info-icon {
+            font-size: 24px;
+            flex-shrink: 0;
+        }
+        
+        .info-content {
+            display: flex;
             flex-direction: column;
-            gap: 5px;
+            gap: 2px;
+            min-width: 0;
         }
         
         .info-label {
             color: var(--text-muted);
-            font-size: 14px;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
         }
         
-        .players-list h3 {
+        .info-value {
             color: var(--text-primary);
-            margin-bottom: 15px;
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .info-item:has(#grid-size-display) .info-label {
+            color: rgba(255, 255, 255, 0.9);
+        }
+
+        .info-item:has(#grid-size-display) .info-value {
+            color: white;
+            font-weight: 800;
+            font-size: 18px;
         }
         
-        #players-container {
-            display: grid;
-            gap: 10px;
-            margin-bottom: 30px;
-            max-height: 200px;
-            overflow-y: auto;
+        /* Players Grid */
+        .players-card {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
         }
-
-        /* Improved scrolling for mobile */
-        @media (max-width: 768px) {
-            .waiting-room-container {
-                max-height: calc(100vh - 20px);
-                padding: 20px;
-            }
-
-            .chat-messages {
-                height: 150px;
-            }
-
-            #players-container {
-                max-height: 150px;
-            }
+        
+        .players-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            overflow-y: auto;
+            max-height: 300px;
         }
         
         .player-item {
-            background: var(--primary-bg);
-            padding: 12px;
-            border-radius: 6px;
+            background: var(--secondary-bg);
+            padding: 12px 16px;
+            border-radius: 8px;
             display: flex;
             align-items: center;
             justify-content: space-between;
+            border: 1px solid var(--surface-bg);
+            transition: all 0.2s ease;
+        }
+        
+        .player-item:hover {
+            background: var(--surface-bg);
+            transform: translateX(2px);
         }
         
         .player-name {
             color: var(--text-primary);
             font-weight: 500;
+            font-size: 15px;
         }
         
         .player-host {
             background: var(--accent-color);
             color: white;
-            padding: 2px 8px;
-            border-radius: 4px;
-            font-size: 12px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
         }
         
+        /* Chat Card */
+        .chat-card {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+        
+        .chat-input-wrapper {
+            margin-top: auto;
+        }
+        
+        /* Room Controls */
         .room-controls {
             display: flex;
             gap: 15px;
             justify-content: center;
-        }
-        
-        .countdown {
-            margin-top: 20px;
-            padding: 20px;
-            background: var(--accent-color);
-            border-radius: 8px;
-            color: white;
-        }
-        
-        .countdown-text {
-            font-size: 18px;
-            margin-bottom: 10px;
-        }
-        
-        .countdown-number {
-            font-size: 48px;
-            font-weight: bold;
+            padding: 20px 30px;
+            background: var(--primary-bg);
+            border-top: 1px solid var(--border-color);
         }
         
         .btn {
-            padding: 12px 24px;
+            padding: 14px 28px;
             border: none;
-            border-radius: 6px;
+            border-radius: 8px;
             font-size: 16px;
+            font-weight: 600;
             cursor: pointer;
             transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        }
+        
+        .btn-large {
+            padding: 16px 32px;
+            font-size: 18px;
+        }
+        
+        .btn-icon {
+            font-size: 20px;
         }
         
         .btn-primary {
-            background: var(--accent-color);
+            background: linear-gradient(135deg, var(--accent-color) 0%, #4a9eff 100%);
             color: white;
         }
         
         .btn-primary:hover {
-            background: var(--accent-hover);
+            background: linear-gradient(135deg, var(--accent-hover) 0%, #3a8eef 100%);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
         }
         
         .btn-secondary {
@@ -2661,25 +2936,104 @@ function createWaitingRoomHTML() {
         
         .btn-secondary:hover {
             background: #666;
+            transform: translateY(-2px);
         }
-
-        /* Custom scrollbar for waiting room */
-        .waiting-room-container::-webkit-scrollbar {
+        
+        /* Scrollbar Styles */
+        .waiting-room-content::-webkit-scrollbar,
+        .players-grid::-webkit-scrollbar {
             width: 8px;
         }
-
-        .waiting-room-container::-webkit-scrollbar-track {
+        
+        .waiting-room-content::-webkit-scrollbar-track,
+        .players-grid::-webkit-scrollbar-track {
             background: var(--surface-bg);
             border-radius: 4px;
         }
-
-        .waiting-room-container::-webkit-scrollbar-thumb {
+        
+        .waiting-room-content::-webkit-scrollbar-thumb,
+        .players-grid::-webkit-scrollbar-thumb {
             background: var(--text-muted);
             border-radius: 4px;
         }
-
-        .waiting-room-container::-webkit-scrollbar-thumb:hover {
+        
+        .waiting-room-content::-webkit-scrollbar-thumb:hover,
+        .players-grid::-webkit-scrollbar-thumb:hover {
             background: var(--text-secondary);
+        }
+        
+        /* Mobile Responsive */
+        @media (max-width: 968px) {
+            .waiting-room-content {
+                grid-template-columns: 1fr;
+            }
+            
+            .countdown-number {
+                font-size: 48px;
+            }
+            
+            .countdown-text {
+                font-size: 16px;
+            }
+            
+            .room-info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .info-item {
+                padding: 15px;
+            }
+
+            /* Maintain grid size highlight on mobile */
+            .info-item:has(#grid-size-display) {
+                background: linear-gradient(135deg, var(--accent-color), #4a9eff);
+            }
+            
+            .room-title-section {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+        }
+        
+        @media (max-width: 640px) {
+            .waiting-room-container {
+                max-height: 100vh;
+                border-radius: 0;
+                border: none;
+            }
+            
+            .waiting-room-backdrop {
+                padding: 0;
+            }
+            
+            .room-header {
+                padding: 20px;
+            }
+            
+            .room-header h2 {
+                font-size: 22px;
+            }
+            
+            .countdown-banner {
+                padding: 15px 20px;
+            }
+            
+            .countdown-icon {
+                font-size: 36px;
+            }
+            
+            .countdown-number {
+                font-size: 40px;
+            }
+            
+            .room-controls {
+                flex-direction: column;
+            }
+            
+            .btn-large {
+                width: 100%;
+                justify-content: center;
+            }
         }
         
         /* Chat Styles */
@@ -2918,7 +3272,12 @@ function updateWaitingRoom() {
     // Update room info
     const roomTitle = document.getElementById('room-title');
     if (roomTitle) {
-        roomTitle.textContent = `Room: ${roomInfo.name || 'Unknown'}`;
+        roomTitle.textContent = `🏢 ${roomInfo.name || 'Unknown'}`;
+    }
+
+    const roomCodeDisplay = document.getElementById('room-code-display');
+    if (roomCodeDisplay) {
+        roomCodeDisplay.textContent = roomInfo.id || 'Loading...';
     }
     
     const playerCount = document.getElementById('player-count');
@@ -2943,6 +3302,19 @@ function updateWaitingRoom() {
         midGameJoinsInfo.style.display = 'flex';
         midGameJoinsStatus.textContent = roomInfo.allowMidGameJoins ? 'Yes' : 'No';
         midGameJoinsStatus.style.color = roomInfo.allowMidGameJoins ? 'var(--success-color)' : 'var(--text-muted)';
+    }
+
+    // Update grid size display
+    const gridSizeDisplay = document.getElementById('grid-size-display');
+    if (gridSizeDisplay && roomInfo.gridSize) {
+        gridSizeDisplay.textContent = `${roomInfo.gridSize}×${roomInfo.gridSize}`;
+    }
+
+    // Update room host display
+    const roomHost = document.getElementById('room-host');
+    if (roomHost) {
+        const hostPlayer = roomInfo.players.find(p => p.isHost);
+        roomHost.textContent = hostPlayer ? (hostPlayer.displayName || hostPlayer.name || 'Unknown') : 'None';
     }
     
     // Update players list
@@ -3111,6 +3483,19 @@ socket.on('welcome', (payload) => {
     } else if (gameStarted) {
         showGameView();
         render(currentState);
+        
+        // Add pause button for host
+        setTimeout(addPauseButton, 200);
+        
+        // Check if game is paused and show overlay if needed
+        if (payload.roomInfo.isPaused) {
+            isGamePaused = true;
+            const pauserName = payload.roomInfo.pausedBy ? 
+                (currentState.players[payload.roomInfo.pausedBy]?.displayName || 'Host') : 
+                'Host';
+            showPauseOverlay(`Game paused by ${pauserName}`, true);
+            updatePauseButtonState(true);
+        }
     } else {
         showWaitingRoom();
     }
@@ -3167,6 +3552,23 @@ socket.on('newHost', (payload) => {
         
         if (isHost) {
             Toast.show('You are now the host!', 'info');
+            
+            // If game is in progress, add pause button for new host
+            if (gameStarted && !gameEnded) {
+                setTimeout(() => {
+                    addPauseButton();
+                    // Update button state if game is paused
+                    if (isGamePaused) {
+                        updatePauseButtonState(true);
+                    }
+                }, 100);
+            }
+        } else {
+            // Remove pause button if player is no longer host
+            const pauseBtn = document.getElementById('pause-game-btn');
+            if (pauseBtn) {
+                pauseBtn.remove();
+            }
         }
     }
 });
@@ -3230,6 +3632,9 @@ socket.on('gameStarted', async (payload) => {
 
     // Initialize chat system for the game
     setTimeout(initializeChatSystem, 100);
+    
+    // Add pause button for host
+    setTimeout(addPauseButton, 200);
 
     Toast.show('Game started! Good luck!', 'success', { ttl: 4000 });
 });
@@ -3595,6 +4000,11 @@ function getPropertyTypeIcon(type) {
 }
 
 function buyProperty(tileId) {
+    if (isInputBlocked()) {
+        Toast.show('Game is paused', 'warning', { ttl: 2000 });
+        return;
+    }
+    
     if (confirm('Are you sure you want to buy this property?')) {
         const tile = getTileById(tileId);
         socket.emit('buyPropertyFromMarketplace', { tileId });
@@ -3605,6 +4015,11 @@ function buyProperty(tileId) {
 }
 
 function unlistProperty(tileId) {
+    if (isInputBlocked()) {
+        Toast.show('Game is paused', 'warning', { ttl: 2000 });
+        return;
+    }
+    
     const tile = getTileById(tileId);
     socket.emit('unlistProperty', { tileId });
     Toast.show('Property unlisted from marketplace', 'info');
@@ -4146,16 +4561,143 @@ socket.on('cityHallStatus', (status) => {
     updateCityHallModal(status);
 });
 
+// Game pause state
+let isGamePaused = false;
+
 // Listen for game pause/unpause events
 socket.on('gamePaused', (data) => {
     console.log('Game paused:', data.message);
+    isGamePaused = true;
     Toast.show(data.message, 'warning', { ttl: 5000 });
+    showPauseOverlay(data.message, data.pausedByHost || false);
+    
+    // Update pause button state if host
+    updatePauseButtonState(true);
 });
 
 socket.on('gameUnpaused', (data) => {
     console.log('Game unpaused:', data.message);
+    isGamePaused = false;
     Toast.show(data.message, 'success', { ttl: 3000 });
+    hidePauseOverlay();
+    
+    // Update pause button state if host
+    updatePauseButtonState(false);
 });
+
+// Pause overlay functions
+function showPauseOverlay(message, pausedByHost) {
+    let overlay = document.getElementById('pause-overlay');
+    
+    if (!overlay) {
+        // Create pause overlay
+        overlay = document.createElement('div');
+        overlay.id = 'pause-overlay';
+        overlay.style.cssText = `
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(8px);
+        `;
+        
+        overlay.innerHTML = `
+            <div style="text-align: center; color: white; max-width: 500px; padding: 40px;">
+                <div style="font-size: 72px; margin-bottom: 20px;">⏸️</div>
+                <h2 style="font-size: 36px; margin-bottom: 15px; font-weight: 700;">Game Paused</h2>
+                <p id="pause-message" style="font-size: 20px; color: rgba(255, 255, 255, 0.9); margin-bottom: 20px;"></p>
+                ${pausedByHost ? '<p style="font-size: 16px; color: rgba(255, 255, 255, 0.7);">Waiting for host to resume...</p>' : ''}
+            </div>
+        `;
+        
+        document.body.appendChild(overlay);
+    }
+    
+    const messageEl = overlay.querySelector('#pause-message');
+    if (messageEl) {
+        messageEl.textContent = message;
+    }
+    
+    overlay.style.display = 'flex';
+}
+
+function hidePauseOverlay() {
+    const overlay = document.getElementById('pause-overlay');
+    if (overlay) {
+        overlay.style.display = 'none';
+    }
+}
+
+function updatePauseButtonState(isPaused) {
+    const pauseBtn = document.getElementById('pause-game-btn');
+    if (pauseBtn && isHost) {
+        pauseBtn.textContent = isPaused ? '▶️ Resume' : '⏸️ Pause';
+        pauseBtn.style.display = 'block';
+    }
+}
+
+// Function to add pause button to UI (called after game starts)
+function addPauseButton() {
+    // Only show for host
+    if (!isHost) return;
+    
+    // Check if button already exists
+    if (document.getElementById('pause-game-btn')) return;
+    
+    const pauseBtn = document.createElement('button');
+    pauseBtn.id = 'pause-game-btn';
+    pauseBtn.textContent = '⏸️ Pause';
+    pauseBtn.className = 'pause-button';
+    pauseBtn.style.cssText = `
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        z-index: 10000;
+        padding: 12px 24px;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        transition: all 0.3s ease;
+        font-family: inherit;
+    `;
+    
+    pauseBtn.addEventListener('mouseover', () => {
+        pauseBtn.style.transform = 'translateY(-2px)';
+        pauseBtn.style.boxShadow = '0 6px 20px rgba(102, 126, 234, 0.6)';
+    });
+    
+    pauseBtn.addEventListener('mouseout', () => {
+        pauseBtn.style.transform = 'translateY(0)';
+        pauseBtn.style.boxShadow = '0 4px 15px rgba(102, 126, 234, 0.4)';
+    });
+    
+    pauseBtn.addEventListener('click', () => {
+        if (isGamePaused) {
+            socket.emit('unpauseGame');
+        } else {
+            socket.emit('pauseGame');
+        }
+    });
+    
+    document.body.appendChild(pauseBtn);
+}
+
+// Block all game input when paused
+function isInputBlocked() {
+    return isGamePaused;
+}
 
 // Listen for successful City Hall actions
 const gameStateUpdate = (state) => {
@@ -4189,6 +4731,21 @@ const gameStateUpdate = (state) => {
             grid_size: state.grid ? state.grid.length : null,
             max_days: state.maxDays
         });
+    }
+    
+    // Check for pause state in game state (for refreshes/reconnects)
+    if (state.isPaused && !isGamePaused) {
+        isGamePaused = true;
+        const pauserName = state.pausedBy ? 
+            (state.players[state.pausedBy]?.displayName || 'Host') : 
+            'Host';
+        showPauseOverlay(`Game paused by ${pauserName}`, true);
+        updatePauseButtonState(true);
+    } else if (!state.isPaused && isGamePaused) {
+        // Game was unpaused but we didn't get the event (edge case)
+        isGamePaused = false;
+        hidePauseOverlay();
+        updatePauseButtonState(false);
     }
     
     // If City Hall modal is open, refresh it with new data

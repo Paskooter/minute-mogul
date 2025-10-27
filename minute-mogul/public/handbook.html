@@ -5,6 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Minute Mogul Handbook - Complete Game Guide</title>
 
+    <!-- Google Analytics -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-61TRKYP2RT"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js', new Date());
+        gtag('config', 'G-61TRKYP2RT', {
+            'custom_map': {'dimension1': 'player_id', 'dimension2': 'room_id', 'dimension3': 'game_mode'}
+        });
+    </script>
+
     <style>
         :root {
             --primary-bg: #1a1a1a;
@@ -187,6 +198,11 @@
 
         .footer a:hover {
             text-decoration: underline;
+        }
+
+        /* Google Analytics tracking for handbook sections */
+        .handbook-section {
+            scroll-margin-top: 20px;
         }
 
         .nav-links {
@@ -906,5 +922,75 @@
             <p>&copy; 2025 Minute Mogul. Questions? Join <a href="https://discord.gg/VstwhpdUxd" target="_blank">our Discord community</a> for tips and discussion!</p>
         </div>
     </div>
+
+    <script>
+        // Google Analytics tracking for handbook
+        document.addEventListener('DOMContentLoaded', function() {
+            // Track handbook page view
+            if (typeof gtag === 'function') {
+                gtag('event', 'page_view', {
+                    page_title: 'Handbook',
+                    page_location: window.location.href,
+                    content_group1: 'help_documentation'
+                });
+
+                // Track handbook section navigation
+                const navLinks = document.querySelectorAll('.nav-link[href^="#"]');
+                navLinks.forEach(link => {
+                    link.addEventListener('click', function() {
+                        const sectionName = this.textContent.trim();
+                        const href = this.getAttribute('href');
+                        const sectionId = href.substring(1); // Remove the #
+
+                        gtag('event', 'handbook_navigation', {
+                            event_category: 'handbook',
+                            event_label: sectionId,
+                            section_name: sectionName,
+                            navigation_method: 'anchor_link'
+                        });
+                    });
+                });
+
+                // Track scroll depth for handbook engagement
+                let maxScroll = 0;
+                let scrollTimer;
+
+                function trackScrollDepth() {
+                    const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+                    const windowHeight = window.innerHeight;
+                    const docHeight = document.documentElement.scrollHeight;
+                    const scrollPercent = Math.round((scrollTop + windowHeight) / docHeight * 100);
+
+                    if (scrollPercent > maxScroll && scrollPercent >= 25) {
+                        maxScroll = scrollPercent;
+
+                        gtag('event', 'handbook_scroll_depth', {
+                            event_category: 'handbook',
+                            event_label: scrollPercent + '%',
+                            scroll_depth: scrollPercent,
+                            engagement_level: scrollPercent >= 75 ? 'high' : scrollPercent >= 50 ? 'medium' : 'low'
+                        });
+                    }
+                }
+
+                window.addEventListener('scroll', function() {
+                    clearTimeout(scrollTimer);
+                    scrollTimer = setTimeout(trackScrollDepth, 250);
+                });
+
+                // Track time spent on handbook
+                let startTime = Date.now();
+                window.addEventListener('beforeunload', function() {
+                    const timeSpent = Math.floor((Date.now() - startTime) / 1000);
+
+                    gtag('event', 'handbook_session', {
+                        event_category: 'handbook',
+                        session_duration: timeSpent,
+                        max_scroll_depth: maxScroll
+                    });
+                });
+            }
+        });
+    </script>
 </body>
 </html>

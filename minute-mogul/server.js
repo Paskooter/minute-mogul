@@ -313,6 +313,8 @@ app.post('/api/create-room', (req, res) => {
             gameTimer: null,
             startCountdown: null,
             paused: false, // Track if game loop is paused due to no players
+            isPausedByHost: false, // Track if game is paused by host
+            pausedBy: null, // Track which player paused the game
             createdAt: Date.now(),
             chatMessages: [], // Store chat messages for the room
             playerLastMessageTime: {} // Track last message time for spam prevention
@@ -366,6 +368,8 @@ app.post('/api/create-tutorial-room', (req, res) => {
             gameTimer: null,
             startCountdown: null,
             paused: false, // Track if game loop is paused due to no players
+            isPausedByHost: false, // Track if game is paused by host
+            pausedBy: null, // Track which player paused the game
             createdAt: Date.now(),
             chatMessages: [],
             playerLastMessageTime: {},
@@ -497,7 +501,8 @@ function pauseGameLoop(roomId) {
         // Notify remaining players (if any) that the game is paused
         io.to(roomId).emit('gamePaused', {
             reason: 'No active players',
-            message: 'Game paused due to all players disconnecting. It will resume when someone rejoins.'
+            message: 'Game paused due to all players disconnecting. It will resume when someone rejoins.',
+            pausedByHost: false
         });
     }
 }
@@ -518,6 +523,88 @@ function unpauseGameLoop(roomId) {
     });
     // Also send a fresh gameStateUpdate to ensure all clients are in sync
     //io.to(roomId).emit('gameStateUpdate', room.gameState);
+}
+
+// Host pause/unpause functions
+function pauseGameByHost(roomId, playerId) {
+    const room = rooms[roomId];
+    if (!room || !room.gameStarted || room.gameEnded) return false;
+    
+    // Check if player is the host
+    if (room.hostId !== playerId) {
+        return false;
+    }
+    
+    // Check if already paused
+    if (room.isPausedByHost || room.paused) {
+        return false;
+    }
+    
+    // Pause the game loop
+    if (gameLoops[roomId]) {
+        clearInterval(gameLoops[roomId]);
+        delete gameLoops[roomId];
+        room.isPausedByHost = true;
+        room.pausedBy = playerId;
+        
+        // Add pause state to gameState for client updates
+        room.gameState.isPaused = true;
+        room.gameState.pausedBy = playerId;
+        
+        if (process.env.DEBUG === 'TRUE') console.log(`[GameLoop] Paused game loop for room ${roomId} by host ${playerId}`);
+        
+        const playerName = room.players[playerId]?.displayName || 'Host';
+        
+        // Notify all players that the game is paused
+        io.to(roomId).emit('gamePaused', {
+            reason: 'Paused by host',
+            message: `Game paused by ${playerName}`,
+            pausedByHost: true,
+            pausedBy: playerId
+        });
+        
+        return true;
+    }
+    
+    return false;
+}
+
+function unpauseGameByHost(roomId, playerId) {
+    const room = rooms[roomId];
+    if (!room || !room.gameStarted || room.gameEnded) return false;
+    
+    // Check if player is the host
+    if (room.hostId !== playerId) {
+        return false;
+    }
+    
+    // Check if paused by host
+    if (!room.isPausedByHost) {
+        return false;
+    }
+    
+    // Unpause the game loop
+    gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId));
+    room.isPausedByHost = false;
+    room.pausedBy = null;
+    
+    // Remove pause state from gameState
+    room.gameState.isPaused = false;
+    room.gameState.pausedBy = null;
+    
+    if (process.env.DEBUG === 'TRUE') console.log(`[GameLoop] Unpaused game loop for room ${roomId} by host ${playerId}`);
+    
+    const playerName = room.players[playerId]?.displayName || 'Host';
+    
+    // Notify all players that the game is resuming
+    io.to(roomId).emit('gameUnpaused', {
+        message: `Game resumed by ${playerName}`
+    });
+    
+    // Send fresh game state to ensure timer sync
+    io.to(roomId).emit('gameStateUpdate', room.gameState);
+    
+    return true;
 }
 
 // Socket.io handlers
@@ -745,7 +832,8 @@ io.on('connection', (socket) => {
                 allowMidGameJoins: room.allowMidGameJoins,
                 players: Object.values(room.players),
                 gameStarted: room.gameStarted,
-                gameEnded: room.gameEnded
+                gameEnded: room.gameEnded,
+                gridSize: room.gridSize || 10
             }, gameState: room.gameState });
             //io.to(roomId).emit('gameStateUpdate', room.gameState);
             
@@ -868,7 +956,10 @@ io.on('connection', (socket) => {
                     gameEnded: room.gameEnded,
                     players: Object.values(room.players),
                     totalSlots: Object.keys(room.playerSlots).length,
-                    isTutorialRoom: room.isTutorialRoom || false
+                    isTutorialRoom: room.isTutorialRoom || false,
+                    gridSize: room.gridSize || 10,
+                    isPaused: room.isPausedByHost || false,
+                    pausedBy: room.pausedBy || null
                 }
             });
             
@@ -1889,6 +1980,65 @@ io.on('connection', (socket) => {
             socket.emit('actionError', { code: 'CITY_HALL_STATUS_FAILED', message: err.message || 'Failed to get status' });
         }
     });
+
+    // Host pause/unpause game handlers
+    socket.on('pauseGame', rateLimitMiddleware(function() {
+        try {
+            const context = getRoomContext(socket);
+            if (context.error) {
+                socket.emit('actionError', { code: 'CONTEXT_ERROR', message: context.error });
+                return;
+            }
+            
+            const { roomId, playerId, room } = context;
+            
+            // Attempt to pause the game
+            const success = pauseGameByHost(roomId, playerId);
+            
+            if (!success) {
+                if (room.hostId !== playerId) {
+                    socket.emit('actionError', { code: 'NOT_HOST', message: 'Only the host can pause the game' });
+                } else if (room.isPausedByHost || room.paused) {
+                    socket.emit('actionError', { code: 'ALREADY_PAUSED', message: 'Game is already paused' });
+                } else if (!room.gameStarted) {
+                    socket.emit('actionError', { code: 'GAME_NOT_STARTED', message: 'Game has not started yet' });
+                } else {
+                    socket.emit('actionError', { code: 'PAUSE_FAILED', message: 'Failed to pause the game' });
+                }
+            }
+        } catch (err) {
+            socket.emit('actionError', { code: 'PAUSE_ERROR', message: err.message || 'Failed to pause game' });
+        }
+    }));
+
+    socket.on('unpauseGame', rateLimitMiddleware(function() {
+        try {
+            const context = getRoomContext(socket);
+            if (context.error) {
+                socket.emit('actionError', { code: 'CONTEXT_ERROR', message: context.error });
+                return;
+            }
+            
+            const { roomId, playerId, room } = context;
+            
+            // Attempt to unpause the game
+            const success = unpauseGameByHost(roomId, playerId);
+            
+            if (!success) {
+                if (room.hostId !== playerId) {
+                    socket.emit('actionError', { code: 'NOT_HOST', message: 'Only the host can unpause the game' });
+                } else if (!room.isPausedByHost) {
+                    socket.emit('actionError', { code: 'NOT_PAUSED', message: 'Game is not paused' });
+                } else if (!room.gameStarted) {
+                    socket.emit('actionError', { code: 'GAME_NOT_STARTED', message: 'Game has not started yet' });
+                } else {
+                    socket.emit('actionError', { code: 'UNPAUSE_FAILED', message: 'Failed to unpause the game' });
+                }
+            }
+        } catch (err) {
+            socket.emit('actionError', { code: 'UNPAUSE_ERROR', message: err.message || 'Failed to unpause game' });
+        }
+    }));
 
     // Debug mode handlers (only active when DEBUG=TRUE)
     const DEBUG_MODE = process.env.DEBUG === 'TRUE';
