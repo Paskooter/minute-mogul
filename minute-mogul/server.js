@@ -605,8 +605,8 @@ function unpauseGameLoop(roomId) {
     io.to(roomId).emit('gameUnpaused', {
         message: 'Game resumed - welcome back!'
     });
-    // Also send a fresh gameStateUpdate to ensure all clients are in sync
-    //io.to(roomId).emit('gameStateUpdate', room.gameState);
+    // Send a fresh gameStateUpdate to ensure all clients sync their timers with the new nextTickAt
+    io.to(roomId).emit('gameStateUpdate', room.gameState);
 }
 
 // Host pause/unpause functions
@@ -1082,6 +1082,12 @@ io.on('connection', (socket) => {
                 const tickMs = PERSISTENT_MODE_TICK_MS;
                 gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, null, tickMs);
                 room.paused = false;
+                
+                // Send gameStateUpdate to sync the timer with new nextTickAt
+                // Small delay to ensure the welcome message was received first
+                setTimeout(() => {
+                    io.to(roomId).emit('gameStateUpdate', room.gameState);
+                }, 100);
             }
 
         } catch (err) {
@@ -2872,6 +2878,18 @@ function initializePersistentWorld() {
 	
 	// Initialize the game state
 	initializeGameState(rooms[PERSISTENT_WORLD_ID].gameState);
+	
+	// Prime the economy with 3 silent day cycles (same as regular games)
+	console.log('[Persistent World] Priming economy with 3 silent day cycles...');
+	const initialDay = rooms[PERSISTENT_WORLD_ID].gameState.day; // Save the starting day (should be 1)
+	
+	for (let i = 0; i < 3; i++) {
+		// Run a full day cycle without emitting to clients
+		processDayCycle(io, rooms[PERSISTENT_WORLD_ID].gameState, null, null); // Pass null for roomId to prevent broadcasting
+	}
+	
+	// Reset day counter to starting value so the game begins on day 1
+	rooms[PERSISTENT_WORLD_ID].gameState.day = initialDay;
 	
 	// Start paused - will auto-start when first player joins
 	rooms[PERSISTENT_WORLD_ID].paused = true;
