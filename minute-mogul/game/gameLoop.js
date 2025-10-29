@@ -528,7 +528,8 @@ function processHomelessHousing(gameState) {
 	}
 }
 
-const TICK_MS = 60_000; // 1 minute
+const TICK_MS = 60_000; // 1 minute (default for regular games)
+const PERSISTENT_MODE_TICK_MS = 60_000; // 1 minute for persistent .io-style mode
 
 function processCityHallTiers(gameState) {
 	if (!gameState.cityHall.exists) return;
@@ -600,15 +601,15 @@ function processCityHallTiers(gameState) {
 	}
 }
 
-function startGameLoop(io, roomId, gameState, endGameCallback = null) {
+function startGameLoop(io, roomId, gameState, endGameCallback = null, tickMs = TICK_MS) {
 	// Initialize next tick timestamp for client countdowns
-	gameState.nextTickAt = Date.now() + TICK_MS;
-	const interval = setInterval(() => processDayCycle(io, gameState, roomId, endGameCallback), TICK_MS);
+	gameState.nextTickAt = Date.now() + tickMs;
+	const interval = setInterval(() => processDayCycle(io, gameState, roomId, endGameCallback, tickMs), tickMs);
 	
 	return interval;
 }
 
-function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
+function processDayCycle(io, gameState, roomId = null, endGameCallback = null, tickMs = TICK_MS) {
 	gameState.day += 1;
 	const numPlayers = Object.keys(gameState.players).length;
 	const gridSize = gameState.gridSize || 10; // Get grid size for this game
@@ -661,7 +662,7 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 	}
 
 	// Set when the next tick will occur (for client countdown)
-	gameState.nextTickAt = Date.now() + TICK_MS;
+	gameState.nextTickAt = Date.now() + tickMs;
 
 	// Reset per-day aggregates at the start of the day
 	gameState.dailyEarnings = {};
@@ -1250,6 +1251,7 @@ function processDayCycle(io, gameState, roomId = null, endGameCallback = null) {
 module.exports = {
 	startGameLoop,
 	processDayCycle,
+	PERSISTENT_MODE_TICK_MS,
 };
 
 

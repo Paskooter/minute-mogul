@@ -4648,6 +4648,12 @@ function addPauseButton() {
     // Only show for host
     if (!isHost) return;
     
+    // Don't show pause button in persistent world
+    if (roomInfo && roomInfo.isPersistentMode) {
+        console.log('[Pause Button] Skipping pause button for persistent world');
+        return;
+    }
+    
     // Check if button already exists
     if (document.getElementById('pause-game-btn')) return;
     

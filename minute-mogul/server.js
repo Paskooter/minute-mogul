@@ -5,14 +5,90 @@ const { Server } = require('socket.io');
 const crypto = require('crypto');
 require('dotenv').config();
 
-const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL, calculatePlayerNetWorth, isEligibleForLoan, getMaxBorrowAmount, calculateDailyInterestRate, calculateDailyInterest, isInForeclosure } = require('./game/gameState');
-const { startGameLoop, processDayCycle } = require('./game/gameLoop');
+const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL, calculatePlayerNetWorth, isEligibleForLoan, getMaxBorrowAmount, calculateDailyInterestRate, calculateDailyInterest, isInForeclosure, seizeAbandonedPlayerAssets, updatePlayerActivity } = require('./game/gameState');
+const { startGameLoop, processDayCycle, PERSISTENT_MODE_TICK_MS } = require('./game/gameLoop');
 
 const PORT = process.env.PORT || 3766;
 
 // Room management system
 const rooms = {};
 const gameLoops = {}; // Store game loop intervals per room
+
+// Persistent mode: Inactivity monitor
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const INACTIVITY_CHECK_INTERVAL_MS = 30 * 1000; // Check every 30 seconds
+
+/**
+ * Global inactivity monitor for persistent game modes
+ * Checks all rooms for inactive players and triggers asset seizure
+ */
+function checkInactivity() {
+	const now = Date.now();
+	
+	for (const roomId in rooms) {
+		const room = rooms[roomId];
+		
+		// Only check persistent mode rooms that are currently running
+		if (!room || !room.isPersistentMode || !room.gameStarted || !room.gameState) {
+			continue;
+		}
+		
+		const gameState = room.gameState;
+		const inactivePlayers = [];
+		
+		// Check each player's last activity
+		for (const playerId in gameState.players) {
+			const player = gameState.players[playerId];
+			
+			if (player && player.lastActivity) {
+				const inactiveTime = now - player.lastActivity;
+				
+				if (inactiveTime > INACTIVITY_TIMEOUT_MS) {
+					inactivePlayers.push(playerId);
+				}
+			}
+		}
+		
+		// Process each inactive player
+		for (const playerId of inactivePlayers) {
+			if (process.env.DEBUG === 'TRUE') {
+				console.log(`[Inactivity Monitor] Seizing assets for inactive player ${playerId} in room ${roomId}`);
+			}
+			
+			try {
+				// Trigger asset seizure & demolition
+				const results = seizeAbandonedPlayerAssets(playerId, gameState);
+				
+				// Log the seizure event
+				gameState.actionLog.unshift({
+					at: Date.now(),
+					type: 'abandoned_player_seizure',
+					playerId: playerId,
+					demolished: results.demolished,
+					seizedByCity: results.seizedByCity,
+					totalValue: results.totalValue,
+					message: `Player abandoned - ${results.demolished} properties demolished, ${results.seizedByCity} seized by city`
+				});
+				
+				// Broadcast update to all players in the room
+				io.to(roomId).emit('gameStateUpdate', gameState);
+				io.to(roomId).emit('playerAbandoned', {
+					playerId: playerId,
+					results: results
+				});
+				
+				if (process.env.DEBUG === 'TRUE') {
+					console.log(`[Inactivity Monitor] Seized ${results.demolished} demolished, ${results.seizedByCity} to city for ${playerId}`);
+				}
+			} catch (err) {
+				console.error(`[Inactivity Monitor] Error seizing assets for ${playerId}:`, err);
+			}
+		}
+	}
+}
+
+// Start the global inactivity monitor
+const inactivityMonitor = setInterval(checkInactivity, INACTIVITY_CHECK_INTERVAL_MS);
 
 /*function generateRandomColorHex() {
 	// Generate a pastel-like color for visibility
@@ -284,13 +360,14 @@ app.get('/audio/:sound', (req, res) => {
 
 app.post('/api/create-room', (req, res) => {
     try {
-        const { roomName, isPublic, maxPlayers, duration, allowMidGameJoins, gridSize } = req.body;
-        console.log('Creating room:', { roomName, isPublic, maxPlayers, duration, allowMidGameJoins, gridSize });
+        const { roomName, isPublic, maxPlayers, duration, allowMidGameJoins, gridSize, isPersistentMode } = req.body;
+        console.log('Creating room:', { roomName, isPublic, maxPlayers, duration, allowMidGameJoins, gridSize, isPersistentMode });
         const cleanRoomName = cleanXSS(roomName || 'Untitled Game');
         
-        // Validate and parse grid size (default to 10 if invalid)
+        // Validate and parse grid size (default to 10 if invalid, 20 for persistent mode)
         const parsedGridSize = parseInt(gridSize);
-        const validGridSize = [10, 15, 20].includes(parsedGridSize) ? parsedGridSize : 10;
+        const defaultGridSize = isPersistentMode ? 20 : 10;
+        const validGridSize = [10, 15, 20].includes(parsedGridSize) ? parsedGridSize : defaultGridSize;
         
         // Generate unique room ID
         const roomId = generateRoomId();
@@ -305,6 +382,7 @@ app.post('/api/create-room', (req, res) => {
             duration: parseInt(duration) || 0, // 0 for free-play, otherwise number of days
             allowMidGameJoins: !!allowMidGameJoins, // Allow players to join after game starts
             gridSize: validGridSize, // Store grid size for this room
+            isPersistentMode: !!isPersistentMode, // Flag for .io-style persistent mode
             players: {},
             playerSlots: {}, // Track all players who have ever joined (permanent slots)
             gameState: createGameState(validGridSize),
@@ -462,6 +540,11 @@ function cleanupEmptyRooms() {
     const TUTORIAL_CLEANUP_DELAY = 5 * 60 * 1000; // 5 minutes
 
     for (const [roomId, room] of Object.entries(rooms)) {
+        // Never clean up the persistent world
+        if (room.isPersistentMode) {
+            continue;
+        }
+        
         const playerCount = Object.keys(room.players).length;
         if (playerCount === 0) {
             const cleanupDelay = room.isTutorialRoom ? TUTORIAL_CLEANUP_DELAY : DEFAULT_CLEANUP_DELAY;
@@ -511,8 +594,9 @@ function unpauseGameLoop(roomId) {
     const room = rooms[roomId];
     if (!room || !room.gameStarted || room.gameEnded || !room.paused) return;
 
-    // Restart the game loop
-    gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId));
+    // Restart the game loop with appropriate tick rate
+    const tickMs = room.isPersistentMode ? PERSISTENT_MODE_TICK_MS : undefined;
+    gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId), tickMs);
     room.paused = false;
 
     if (process.env.DEBUG === 'TRUE') console.log(`[GameLoop] Unpaused game loop for room ${roomId} - player(s) reconnected`);
@@ -529,6 +613,11 @@ function unpauseGameLoop(roomId) {
 function pauseGameByHost(roomId, playerId) {
     const room = rooms[roomId];
     if (!room || !room.gameStarted || room.gameEnded) return false;
+    
+    // Persistent mode cannot be manually paused
+    if (room.isPersistentMode) {
+        return false;
+    }
     
     // Check if player is the host
     if (room.hostId !== playerId) {
@@ -573,6 +662,11 @@ function unpauseGameByHost(roomId, playerId) {
     const room = rooms[roomId];
     if (!room || !room.gameStarted || room.gameEnded) return false;
     
+    // Persistent mode cannot be manually paused
+    if (room.isPersistentMode) {
+        return false;
+    }
+    
     // Check if player is the host
     if (room.hostId !== playerId) {
         return false;
@@ -583,8 +677,9 @@ function unpauseGameByHost(roomId, playerId) {
         return false;
     }
     
-    // Unpause the game loop
-    gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId));
+    // Unpause the game loop with appropriate tick rate
+    const tickMs = room.isPersistentMode ? PERSISTENT_MODE_TICK_MS : undefined;
+    gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId), tickMs);
     room.isPausedByHost = false;
     room.pausedBy = null;
     
@@ -833,7 +928,8 @@ io.on('connection', (socket) => {
                 players: Object.values(room.players),
                 gameStarted: room.gameStarted,
                 gameEnded: room.gameEnded,
-                gridSize: room.gridSize || 10
+                gridSize: room.gridSize || 10,
+                isPersistentMode: room.isPersistentMode || false
             }, gameState: room.gameState });
             //io.to(roomId).emit('gameStateUpdate', room.gameState);
             
@@ -959,7 +1055,8 @@ io.on('connection', (socket) => {
                     isTutorialRoom: room.isTutorialRoom || false,
                     gridSize: room.gridSize || 10,
                     isPaused: room.isPausedByHost || false,
-                    pausedBy: room.pausedBy || null
+                    pausedBy: room.pausedBy || null,
+                    isPersistentMode: room.isPersistentMode || false
                 }
             });
             
@@ -977,6 +1074,14 @@ io.on('connection', (socket) => {
             // If game is started and was paused, unpause it when a player rejoins
             if (room.gameStarted && !room.gameEnded && room.paused && Object.keys(room.players).length > 0) {
                 unpauseGameLoop(roomId);
+            }
+            
+            // For persistent world: start the game loop on first player join
+            if (room.isPersistentMode && room.paused && Object.keys(room.players).length > 0 && !gameLoops[roomId]) {
+                console.log(`[Persistent World] Starting game loop as first player joined`);
+                const tickMs = PERSISTENT_MODE_TICK_MS;
+                gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, null, tickMs);
+                room.paused = false;
             }
 
         } catch (err) {
@@ -1031,7 +1136,9 @@ io.on('connection', (socket) => {
         room.gameState.maxDays = room.duration > 0 ? room.duration : null;
         
         // Start game loop for this room with endGame callback
-        gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId));
+        // Use faster tick rate for persistent mode
+        const tickMs = room.isPersistentMode ? PERSISTENT_MODE_TICK_MS : undefined;
+        gameLoops[roomId] = startGameLoop(io, roomId, room.gameState, () => endGame(roomId), tickMs);
         
         io.to(roomId).emit('gameStarted', { gameState: room.gameState });
         if (process.env.DEBUG === 'TRUE') console.log(`[GameStart] Room ${roomId} game started with ${Object.keys(room.players).length} players`);
@@ -1127,6 +1234,9 @@ io.on('connection', (socket) => {
             const pid = socketToPlayerId[socket.id];
             const player = room.gameState.players[pid];
 			if (!player) return;
+			
+			// Update player activity timestamp
+			updatePlayerActivity(pid, room.gameState);
 
 			const tile = getTileById(tileId, room.gameState);
 			if (!tile) throw new Error('Invalid tile');
@@ -1216,6 +1326,9 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, room, player, gameState } = context;
             
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
+            
 			const tileId = data && data.tileId;
 			const buildingType = data && data.buildingType;
             if (!['home', 'store', 'workplace', 'apartment'].includes(buildingType)) throw new Error('Invalid building type');
@@ -1293,6 +1406,9 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, gameState } = context;
             
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
+            
 			const tile = getTileById(data && data.tileId, gameState);
 			const rent = Number(data && data.rent);
 			if (!tile) throw new Error('Invalid tile');
@@ -1316,6 +1432,9 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, gameState } = context;
+            
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
             
 			const tile = getTileById(data && data.tileId, gameState);
 			const markup = Number(data && data.markup);
@@ -1341,6 +1460,9 @@ io.on('connection', (socket) => {
             }
 
             const { roomId, playerId, gameState } = context;
+
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
 
 			const tile = getTileById(data && data.tileId, gameState);
 			const unitIndex = Number(data && data.unitIndex);
@@ -1394,6 +1516,9 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, gameState } = context;
+            
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
             
 			const tile = getTileById(data && data.tileId, gameState);
 			if (!tile) throw new Error('Invalid tile');
@@ -1478,6 +1603,9 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, player, gameState } = context;
+            
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
             
 		const tile = getTileById(data && data.tileId, gameState);
 		if (!tile) throw new Error('Invalid tile');
@@ -1619,6 +1747,9 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, player, gameState } = context;
             
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
+            
 			const tile = getTileById(data && data.tileId, gameState);
 			if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
@@ -1706,6 +1837,9 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, gameState } = context;
             
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
+            
             const tile = getTileById(data && data.tileId, gameState);
             if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
@@ -1741,6 +1875,9 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, gameState } = context;
             
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
+            
             const tile = getTileById(data && data.tileId, gameState);
             if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
@@ -1771,6 +1908,9 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, player, gameState } = context;
+            
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
             
             const tile = getTileById(data && data.tileId, gameState);
             if (!tile) throw new Error('Invalid tile');
@@ -1901,6 +2041,9 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, player, gameState } = context;
+            
+            // Update player activity timestamp
+            updatePlayerActivity(playerId, gameState);
             
             const amount = data && data.amount;
             
@@ -2505,6 +2648,9 @@ io.on('connection', (socket) => {
                 return;
             }
             
+            // Update player activity timestamp
+            updatePlayerActivity(pid, room.gameState);
+            
             const amount = Number(data && data.amount);
             if (!Number.isFinite(amount) || amount <= 0) {
                 throw new Error('Invalid loan amount');
@@ -2567,6 +2713,9 @@ io.on('connection', (socket) => {
                 socket.emit('actionError', { code: 'PLAYER_NOT_FOUND', message: 'Player not found' });
                 return;
             }
+            
+            // Update player activity timestamp
+            updatePlayerActivity(pid, room.gameState);
             
             const amount = Number(data && data.amount);
             if (!Number.isFinite(amount) || amount <= 0) {
@@ -2650,8 +2799,8 @@ io.on('connection', (socket) => {
                     pauseGameLoop(roomId);
                 }
 
-                // If everyone left and game hasn't started, delete the room immediately
-                if (Object.keys(room.players).length === 0 && !room.gameStarted) {
+                // If everyone left and game hasn't started, delete the room immediately (except persistent world)
+                if (Object.keys(room.players).length === 0 && !room.gameStarted && !room.isPersistentMode) {
                     // Clean up any game loops
                     if (gameLoops[roomId]) {
                         clearInterval(gameLoops[roomId]);
@@ -2689,9 +2838,54 @@ io.on('connection', (socket) => {
 
 // No global game loop anymore - games start per room
 
+// Create the persistent world on server startup
+const PERSISTENT_WORLD_ID = 'GLOBAL';
+
+function initializePersistentWorld() {
+	console.log('[Persistent World] Initializing global persistent world...');
+	
+	// Create the persistent world room
+	rooms[PERSISTENT_WORLD_ID] = {
+		id: PERSISTENT_WORLD_ID,
+		name: '🌍 Persistent World',
+		isPublic: true,
+		hostId: null, // No host for persistent world
+		maxPlayers: 100, // High player limit
+		duration: 0, // No time limit
+		allowMidGameJoins: true,
+		gridSize: 20,
+		isPersistentMode: true,
+		players: {},
+		playerSlots: {},
+		gameState: createGameState(20),
+		gameStarted: true, // Auto-start persistent world
+		gameEnded: false,
+		gameTimer: null,
+		startCountdown: null,
+		paused: false,
+		isPausedByHost: false,
+		pausedBy: null,
+		createdAt: Date.now(),
+		chatMessages: [],
+		playerLastMessageTime: {}
+	};
+	
+	// Initialize the game state
+	initializeGameState(rooms[PERSISTENT_WORLD_ID].gameState);
+	
+	// Start paused - will auto-start when first player joins
+	rooms[PERSISTENT_WORLD_ID].paused = true;
+	
+	console.log(`[Persistent World] ✅ Global persistent world ready at room ID: ${PERSISTENT_WORLD_ID} (paused until first player joins)`);
+}
+
+// Initialize persistent world on startup
+initializePersistentWorld();
+
 // Start server
 server.listen(PORT, () => {
 	console.log(`Minute Mogul server listening on http://localhost:${PORT}`);
+	console.log(`🌍 Persistent World available at: /join/${PERSISTENT_WORLD_ID}`);
 });
 
 

@@ -115,6 +115,132 @@
             color: white;
         }
 
+        /* Hero Section */
+        .hero-section {
+            background: linear-gradient(135deg, rgba(255, 107, 0, 0.15) 0%, rgba(255, 0, 100, 0.15) 100%);
+            border-bottom: 3px solid rgba(255, 107, 0, 0.3);
+            padding: 60px 20px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero-section::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: radial-gradient(circle at 50% 50%, rgba(255, 107, 0, 0.1) 0%, transparent 70%);
+            animation: pulse-glow 4s ease-in-out infinite;
+            pointer-events: none;
+        }
+
+        @keyframes pulse-glow {
+            0%, 100% { opacity: 0.5; }
+            50% { opacity: 1; }
+        }
+
+        .hero-content {
+            max-width: 900px;
+            margin: 0 auto;
+            text-align: center;
+            position: relative;
+            z-index: 1;
+        }
+
+        .hero-title {
+            font-size: 4em;
+            margin-bottom: 15px;
+            background: linear-gradient(45deg, #ff6b00, #ff0064, #667eea);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            font-weight: 800;
+            text-shadow: 0 2px 10px rgba(255, 107, 0, 0.3);
+        }
+
+        .hero-tagline {
+            font-size: 1.5em;
+            color: var(--text-secondary);
+            margin-bottom: 20px;
+            font-weight: 600;
+        }
+
+        .hero-description {
+            font-size: 1.15em;
+            color: var(--text-secondary);
+            line-height: 1.6;
+            margin-bottom: 35px;
+            max-width: 700px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
+        .hero-features {
+            display: flex;
+            justify-content: center;
+            gap: 25px;
+            margin-bottom: 40px;
+            flex-wrap: wrap;
+        }
+
+        .hero-feature {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .feature-icon {
+            font-size: 2.5em;
+            filter: drop-shadow(0 2px 8px rgba(255, 107, 0, 0.3));
+        }
+
+        .feature-text {
+            font-size: 0.9em;
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        .hero-play-btn {
+            background: linear-gradient(135deg, #ff6b00 0%, #ff0064 100%);
+            color: white;
+            border: none;
+            padding: 20px 50px;
+            border-radius: 50px;
+            font-size: 1.3em;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 6px 25px rgba(255, 107, 0, 0.5);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .hero-play-btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 10px 35px rgba(255, 0, 100, 0.6);
+        }
+
+        .hero-play-btn:active {
+            transform: translateY(-1px);
+        }
+
+        .btn-icon {
+            font-size: 1.2em;
+        }
+
+        .hero-info {
+            color: var(--text-muted);
+            font-size: 0.95em;
+            font-style: italic;
+        }
+
         .main-container {
             flex: 1;
             display: flex;
@@ -137,7 +263,7 @@
 
         .section-title {
             font-size: 1.5em;
-            margin-bottom: 20px;
+            margin-bottom: 12px;
             color: var(--text-primary);
             display: flex;
             align-items: center;
@@ -150,6 +276,13 @@
             height: 24px;
             background: var(--accent-color);
             border-radius: 2px;
+        }
+
+        .section-description {
+            color: var(--text-secondary);
+            font-size: 0.95em;
+            margin-bottom: 20px;
+            line-height: 1.5;
         }
 
         .form-group {
@@ -341,8 +474,37 @@
                 padding: 20px 15px;
             }
             
-            .header h1 {
+            .hero-section {
+                padding: 40px 15px;
+            }
+
+            .hero-title {
+                font-size: 2.5em;
+            }
+
+            .hero-tagline {
+                font-size: 1.2em;
+            }
+
+            .hero-description {
+                font-size: 1em;
+            }
+
+            .hero-features {
+                gap: 15px;
+            }
+
+            .feature-icon {
                 font-size: 2em;
+            }
+
+            .feature-text {
+                font-size: 0.8em;
+            }
+
+            .hero-play-btn {
+                padding: 16px 35px;
+                font-size: 1.1em;
             }
 
             .tutorial-banner {
@@ -369,19 +531,54 @@
     </style>
 </head>
 <body>
-    <div class="header">
-        <h1>🏙️ Minute Mogul</h1>
-        <p>Build your property empire in this competitive and fast-paced multi-player economic simulation</p>
+    <!-- Hero Section -->
+    <div class="hero-section">
+        <div class="hero-content">
+            <h1 class="hero-title">🏙️ Minute Mogul</h1>
+            <p class="hero-tagline">Fast-Paced Real Estate Empire Builder</p>
+            <p class="hero-description">
+                Build your empire in real-time competition. Every 60 seconds is a new day. 
+                Buy properties, build businesses, manage AI citizens—but stay active or lose it all.
+            </p>
+            
+            <div class="hero-features">
+                <div class="hero-feature">
+                    <div class="feature-icon">⚡</div>
+                    <div class="feature-text">60-Second Days</div>
+                </div>
+                <div class="hero-feature">
+                    <div class="feature-icon">👑</div>
+                    <div class="feature-text">King of the Hill</div>
+                </div>
+                <div class="hero-feature">
+                    <div class="feature-icon">⚠️</div>
+                    <div class="feature-text">10min AFK = Seized</div>
+                </div>
+                <div class="hero-feature">
+                    <div class="feature-icon">🌍</div>
+                    <div class="feature-text">20×20 Grid</div>
+                </div>
+            </div>
+
+            <button type="button" class="hero-play-btn" id="join-game-btn">
+                <span class="btn-icon">🎮</span>
+                <span class="btn-text">Play Now</span>
+            </button>
+            
+            <div class="hero-info">
+                Drop in any time • Global competition • No waiting room
+            </div>
+        </div>
     </div>
 
     <!-- Tutorial Banner -->
     <div class="tutorial-banner">
-        <span class="tutorial-banner-text">🎓 New to Minute Mogul? Learn the basics with our</span>
+        <span class="tutorial-banner-text">🎓 New player? Learn the basics with our</span>
         <div class="tutorial-banner-buttons">
             <a href="/handbook.html" class="tutorial-banner-btn" rel="noopener">
                 📚 Handbook
             </a>
-            <span class="tutorial-banner-text">and</span>
+            <span class="tutorial-banner-text">or</span>
             <button type="button" class="tutorial-banner-btn" id="start-tutorial-btn">
                 🎮 Interactive Tutorial
             </button>
@@ -389,9 +586,10 @@
     </div>
 
     <div class="main-container">
-        <!-- Create Room Section -->
+        <!-- Private Rooms Section -->
         <div class="create-room-section">
-            <h2 class="section-title">🎮 Create New Game</h2>
+            <h2 class="section-title">🔒 Host a Private Room</h2>
+            <p class="section-description">Want to play with specific people? Create a custom room with your own settings.</p>
             
             <div id="create-error" class="error-message"></div>
             <div id="create-success" class="success-message"></div>
@@ -448,9 +646,10 @@
             </form>
         </div>
 
-        <!-- Join Room Section -->
+        <!-- Join Private Room Section -->
         <div class="join-room-section">
-            <h2 class="section-title">🚪 Join Game</h2>
+            <h2 class="section-title">🚪 Join a Private Room</h2>
+            <p class="section-description">Have a room code? Enter it below to join your friends.</p>
             
             <div id="join-error" class="error-message"></div>
             
@@ -687,6 +886,22 @@
         });
 
         // Start tutorial
+        // Play Now Button Handler - Direct join to main game
+        document.getElementById('join-game-btn').addEventListener('click', () => {
+            // Track game join attempt
+            if (typeof gtag === 'function') {
+                gtag('event', 'game_join_attempt', {
+                    event_category: 'game',
+                    action: 'play_now_click'
+                });
+            }
+
+            // Redirect directly to the main game
+            const GAME_ID = 'GLOBAL';
+            console.log(`Joining game: ${GAME_ID}`);
+            window.location.href = `/join/${GAME_ID}`;
+        });
+
         document.getElementById('start-tutorial-btn').addEventListener('click', async () => {
             const tutorialBtn = document.getElementById('start-tutorial-btn');
             const originalText = tutorialBtn.innerHTML;

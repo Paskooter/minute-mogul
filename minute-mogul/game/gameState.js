@@ -524,6 +524,8 @@ function addPlayerIfNotExists(playerId, displayName = null, gameStateObj = null)
 			// Bank loan system
 			debt: 0, // Current outstanding loan amount
 			totalInterestPaid: 0, // Track total interest paid over time
+			// Activity tracking for persistent mode
+			lastActivity: Date.now(), // Track when player last performed an action
 		};
 	}
 	return state.players[playerId];
@@ -554,6 +556,8 @@ function addPlayerToGameState(playerId, details, gameStateObj = null) {
 		// Bank loan system
 		debt: details.debt || 0,
 		totalInterestPaid: details.totalInterestPaid || 0,
+		// Activity tracking for persistent mode
+		lastActivity: details.lastActivity || Date.now(),
 	};
 }
 
@@ -1028,6 +1032,170 @@ function isInForeclosure(playerId, gameStateObj = null) {
 	return player.debt > foreclosureThreshold;
 }
 
+/**
+ * Update a player's last activity timestamp (for persistent mode inactivity tracking)
+ * @param {string} playerId - The player's ID
+ * @param {object} gameStateObj - The game state object
+ */
+function updatePlayerActivity(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const player = state.players[playerId];
+	if (player) {
+		player.lastActivity = Date.now();
+	}
+}
+
+/**
+ * Seize and process an abandoned player's assets in the persistent .io-style mode.
+ * Implements selective demolition based on property type quotas:
+ * - 60% of Stores demolished
+ * - 50% of Workplaces demolished
+ * - 40% of Apartments demolished
+ * - 25% of Homes demolished
+ * - 0% of Empty Land demolished
+ * Remaining properties are transferred to city ownership.
+ * 
+ * @param {string} playerId - The abandoned player's ID
+ * @param {object} gameStateObj - The game state object
+ * @returns {object} Summary of demolition results
+ */
+function seizeAbandonedPlayerAssets(playerId, gameStateObj = null) {
+	const state = gameStateObj || gameState;
+	const gridSize = state.gridSize || 10;
+	
+	// Demolition quotas by type (percentage to demolish)
+	const DEMOLITION_QUOTAS = {
+		store: 0.60,      // 60% of stores
+		workplace: 0.50,  // 50% of workplaces
+		apartment: 0.40,  // 40% of apartments
+		home: 0.25,       // 25% of homes
+		empty: 0.00       // 0% of empty land
+	};
+	
+	// Step 1: Collect and categorize all properties owned by the abandoned player
+	const propertiesByType = {
+		store: [],
+		workplace: [],
+		apartment: [],
+		home: [],
+		empty: []
+	};
+	
+	for (let r = 0; r < gridSize; r += 1) {
+		for (let c = 0; c < gridSize; c += 1) {
+			const tile = state.grid[r][c];
+			if (tile && tile.ownerId === playerId) {
+				const type = tile.type;
+				if (propertiesByType[type]) {
+					propertiesByType[type].push({ r, c, tile, value: tile.value || 0 });
+				}
+			}
+		}
+	}
+	
+	// Step 2: Sort each type by value (highest first) for prioritized demolition
+	for (const type in propertiesByType) {
+		propertiesByType[type].sort((a, b) => b.value - a.value);
+	}
+	
+	// Step 3: Apply demolition quotas and process properties
+	const results = {
+		demolished: 0,
+		seizedByCit: 0,
+		totalValue: 0,
+		byType: {}
+	};
+	
+	for (const type in propertiesByType) {
+		const properties = propertiesByType[type];
+		const quota = DEMOLITION_QUOTAS[type];
+		const demolishCount = Math.floor(properties.length * quota);
+		
+		results.byType[type] = {
+			total: properties.length,
+			demolished: 0,
+			seized: 0
+		};
+		
+		// Process each property of this type
+		for (let i = 0; i < properties.length; i += 1) {
+			const { r, c, tile } = properties[i];
+			
+			if (i < demolishCount) {
+				// DEMOLISH: Revert to empty land
+				// Clear all occupants/employees
+				if (tile.type === 'home' && tile.occupiedBy) {
+					const citizen = state.citizens.find(cit => cit.id === tile.occupiedBy);
+					if (citizen) {
+						citizen.homeTileId = null;
+						citizen.stayedThisDay = false;
+					}
+					tile.occupiedBy = null;
+				} else if (tile.type === 'apartment' && tile.unitOccupants) {
+					for (const occupantId of tile.unitOccupants) {
+						if (occupantId) {
+							const citizen = state.citizens.find(cit => cit.id === occupantId);
+							if (citizen) {
+								citizen.homeTileId = null;
+								citizen.stayedThisDay = false;
+							}
+						}
+					}
+				} else if (tile.type === 'workplace' && tile.employees) {
+					// Clear workplace employees
+					tile.employees = [];
+				}
+				
+				// Reset tile to empty land
+				tile.type = 'empty';
+				tile.ownerId = null;
+				tile.value = DEFAULT_VALUES.empty.value;
+				tile.baseValue = DEFAULT_VALUES.empty.value;
+				tile.landValue = DEFAULT_VALUES.empty.value;
+				tile.buildingValue = 0;
+				tile.rent = 0;
+				tile.level = 0;
+				tile.markup = 0;
+				tile.occupiedBy = null;
+				tile.dailyCustomers = 0;
+				tile.dailyProfit = 0;
+				tile.missedRentStreak = 0;
+				tile.closed = false;
+				tile.dailyRentCollected = 0;
+				tile.dailyMaintenancePaid = 0;
+				tile.earnHistory = [];
+				tile.heatmapValue = 1.0;
+				tile.isListed = false;
+				tile.askingPrice = 0;
+				tile.units = 0;
+				tile.maxUnits = 0;
+				tile.unitRents = [];
+				tile.unitOccupants = [];
+				tile.employees = [];
+				tile.builtDay = null;
+				tile.lastUpgradedDay = null;
+				
+				results.demolished += 1;
+				results.byType[type].demolished += 1;
+			} else {
+				// SEIZE: Transfer to city ownership
+				tile.ownerId = 'natural';
+				tile.isListed = true;
+				tile.askingPrice = tile.value;
+				
+				results.seizedByCity += 1;
+				results.byType[type].seized += 1;
+				results.totalValue += tile.value || 0;
+			}
+		}
+	}
+	
+	// Step 4: Remove player from game state
+	removePlayerFromGameState(playerId, state);
+	
+	return results;
+}
+
 module.exports = {
 	gameState,
 	createGameState,
@@ -1067,6 +1235,9 @@ module.exports = {
 	calculateDailyInterestRate,
 	calculateDailyInterest,
 	isInForeclosure,
+	// Persistent mode (inactivity seizure)
+	seizeAbandonedPlayerAssets,
+	updatePlayerActivity,
 };
 
 
