@@ -1003,7 +1003,7 @@ class MinuteMogul3DRenderer {
             box.getSize(size);
             
             // Target size - fit within tile with margin, scale up slightly with level
-            const targetSize = 0.5 * (1 + (modelLevel - 1) * 0.1); // 0.5 for level 1, up to 0.7 for level 5
+            const targetSize = modelLevel === 1 ? 0.3 : 0.5 * (1 + (modelLevel - 1) * 0.1); // 0.3 for level 1, 0.5-0.7 for levels 2-5
             
             // Calculate scale factor based on the largest horizontal dimension
             const maxDimension = Math.max(size.x, size.z);
