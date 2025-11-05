@@ -74,6 +74,7 @@ class MinuteMogul3DRenderer {
         this.renderer = null;
         this.composer = null; // Post-processing composer
         this.pixelSize = null; // Pixel size for retro effect (null = disabled, higher = more pixelated)
+        this.floatingIconsEnabled = false; // Enable/disable floating status icons (disabled by default)
         this.raycaster = new THREE.Raycaster();
         this.mouse = new THREE.Vector2();
         
@@ -81,6 +82,7 @@ class MinuteMogul3DRenderer {
         this.gridSize = 10; // Default size, will be updated when game state is loaded
         this.tileSize = 1;
         this.tileMap = new Map(); // Maps tile.id to 3D mesh
+        this.tileDecorationSeeds = new Map(); // Store decoration seeds for persistent decorations
         this.selectedTile = null;
         this.hoveredTile = null;
         this.stickyTile = null; // Currently highlighted sticky tile
@@ -90,6 +92,9 @@ class MinuteMogul3DRenderer {
         // Camera controls
         this.cameraDistance = 15; // Initial zoom, will be adjusted for grid size
         this.cameraTarget = new THREE.Vector3(this.gridSize / 2, 0, this.gridSize / 2);
+        this.cameraTargetDestination = new THREE.Vector3(this.gridSize / 2, 0, this.gridSize / 2); // Target destination for smooth transitions
+        this.cameraTransitioning = false; // Whether camera is currently transitioning to a new target
+        this.cameraTransitionSpeed = 0.08; // Speed of camera transitions (0.08 = smooth, higher = faster)
         this.cameraRotation = Math.PI / 4; // 45 degrees
         this.cameraElevation = Math.PI / 3.5; // ~40 degrees
         this.minZoom = 3;
@@ -139,6 +144,10 @@ class MinuteMogul3DRenderer {
         // Tutorial highlighting system
         this.tutorialHighlightedTiles = new Set(); // Set of tile IDs that are tutorial-highlighted
         this.tutorialHighlightedMeshes = new Map(); // Maps tile ID to mesh for tutorial highlights
+        
+        // Floating icon system
+        this.floatingIcons = new Map(); // Maps tile key to {sprite, type, baseY, time}
+        this.iconAnimationTime = 0; // Global time for animation
         
         // Model loading
         this.gltfLoader = new GLTFLoader();
@@ -224,8 +233,8 @@ class MinuteMogul3DRenderer {
         try {
             // Create scene
             this.scene = new THREE.Scene();
-            this.scene.background = new THREE.Color(0x334155); // Lighter blue-gray for brighter scene
-            //this.scene.fog = new THREE.Fog(0x334155, 25, 40);
+            this.scene.background = new THREE.Color(0x4a5f6a); // Blue-gray sky that complements the ground
+            this.scene.fog = new THREE.Fog(0x4a5f6a, 30, 50); // Subtle fog for depth
             
             // Create orthographic camera for isometric view
             const aspect = this.container.clientWidth / this.container.clientHeight;
@@ -328,12 +337,20 @@ class MinuteMogul3DRenderer {
         
         // Clear and recreate grid base if scene exists
         if (this.scene) {
-            // Remove old grid base and grid helper
+            // Remove old grid base, grid helper, borders, and posts
             const objectsToRemove = [];
             this.scene.traverse((child) => {
                 if (child instanceof THREE.Mesh && 
                     (child.geometry instanceof THREE.PlaneGeometry || 
-                     child instanceof THREE.GridHelper)) {
+                     child.geometry instanceof THREE.BoxGeometry ||
+                     child.geometry instanceof THREE.CylinderGeometry ||
+                     child.geometry instanceof THREE.SphereGeometry)) {
+                    // Check if it's part of the grid infrastructure (not a tile)
+                    // Border elements and posts are directly added to scene, not in tileMap
+                    if (!this.tileMap.has(child.userData.tileId)) {
+                        objectsToRemove.push(child);
+                    }
+                } else if (child instanceof THREE.GridHelper) {
                     objectsToRemove.push(child);
                 }
             });
@@ -458,12 +475,14 @@ class MinuteMogul3DRenderer {
     }
     
     createGridBase() {
-        // Create a plane for the grid base
+        // Create a textured ground plane with subtle pattern
         const planeGeometry = new THREE.PlaneGeometry(this.gridSize, this.gridSize);
+        
+        // Create a gradient-like effect with custom shader material (optional, using standard for simplicity)
         const planeMaterial = new THREE.MeshStandardMaterial({
-            color: 0x475569,
-            roughness: 0.8,
-            metalness: 0.2
+            color: 0x3b5249, // Darker green-gray for grass/ground
+            roughness: 0.9,
+            metalness: 0.0
         });
         const plane = new THREE.Mesh(planeGeometry, planeMaterial);
         plane.rotation.x = -Math.PI / 2;
@@ -471,18 +490,102 @@ class MinuteMogul3DRenderer {
         plane.receiveShadow = true;
         this.scene.add(plane);
         
-        // Add grid lines
+        // Add enhanced grid lines with different colors for center and edges
         const gridHelper = new THREE.GridHelper(
             this.gridSize,
             this.gridSize,
-            0x64748b,
-            0x64748b
+            0x94a3b8, // Lighter color for major grid lines
+            0x475569  // Darker color for minor grid lines
         );
-        gridHelper.position.set(this.gridSize / 2, 0, this.gridSize / 2);
+        gridHelper.position.set(this.gridSize / 2, 0.001, this.gridSize / 2);
         this.scene.add(gridHelper);
+        
+        // Add a subtle border around the grid
+        this.createGridBorder();
         
         // Add column and row indicators
         this.createGridLabels();
+    }
+    
+    /**
+     * Create a decorative border around the grid
+     */
+    createGridBorder() {
+        const borderHeight = 0.15;
+        const borderWidth = 0.08;
+        const borderColor = 0x334155;
+        
+        // Create border segments
+        const borderMaterial = new THREE.MeshStandardMaterial({
+            color: borderColor,
+            roughness: 0.7,
+            metalness: 0.3
+        });
+        
+        // Top border
+        const topBorder = new THREE.Mesh(
+            new THREE.BoxGeometry(this.gridSize + borderWidth * 2, borderHeight, borderWidth),
+            borderMaterial
+        );
+        topBorder.position.set(this.gridSize / 2, borderHeight / 2 - 0.05, -borderWidth / 2);
+        topBorder.castShadow = true;
+        this.scene.add(topBorder);
+        
+        // Bottom border
+        const bottomBorder = new THREE.Mesh(
+            new THREE.BoxGeometry(this.gridSize + borderWidth * 2, borderHeight, borderWidth),
+            borderMaterial
+        );
+        bottomBorder.position.set(this.gridSize / 2, borderHeight / 2 - 0.05, this.gridSize + borderWidth / 2);
+        bottomBorder.castShadow = true;
+        this.scene.add(bottomBorder);
+        
+        // Left border
+        const leftBorder = new THREE.Mesh(
+            new THREE.BoxGeometry(borderWidth, borderHeight, this.gridSize),
+            borderMaterial
+        );
+        leftBorder.position.set(-borderWidth / 2, borderHeight / 2 - 0.05, this.gridSize / 2);
+        leftBorder.castShadow = true;
+        this.scene.add(leftBorder);
+        
+        // Right border
+        const rightBorder = new THREE.Mesh(
+            new THREE.BoxGeometry(borderWidth, borderHeight, this.gridSize),
+            borderMaterial
+        );
+        rightBorder.position.set(this.gridSize + borderWidth / 2, borderHeight / 2 - 0.05, this.gridSize / 2);
+        rightBorder.castShadow = true;
+        this.scene.add(rightBorder);
+        
+        // Add corner posts for visual interest
+        const postGeometry = new THREE.CylinderGeometry(0.08, 0.1, 0.3, 8);
+        const postMaterial = new THREE.MeshStandardMaterial({
+            color: 0x1e293b,
+            roughness: 0.6,
+            metalness: 0.4
+        });
+        
+        const corners = [
+            [0, 0],
+            [this.gridSize, 0],
+            [0, this.gridSize],
+            [this.gridSize, this.gridSize]
+        ];
+        
+        corners.forEach(([x, z]) => {
+            const post = new THREE.Mesh(postGeometry, postMaterial);
+            post.position.set(x, 0.1, z);
+            post.castShadow = true;
+            this.scene.add(post);
+            
+            // Add a small decorative cap on top
+            const capGeometry = new THREE.SphereGeometry(0.1, 8, 8);
+            const cap = new THREE.Mesh(capGeometry, postMaterial);
+            cap.position.set(x, 0.28, z);
+            cap.castShadow = true;
+            this.scene.add(cap);
+        });
     }
     
     /**
@@ -591,6 +694,235 @@ class MinuteMogul3DRenderer {
         });
     }
 
+    /**
+     * Create an icon sprite for floating markers
+     * @param {string} iconType - Type of icon: 'for-sale', 'closed', 'unoccupied'
+     * @param {number} size - Size of the sprite
+     */
+    createIconSprite(iconType, size = 0.5) {
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        const canvasSize = 256;
+        
+        canvas.width = canvasSize;
+        canvas.height = canvasSize;
+        
+        // Draw background circle
+        const centerX = canvasSize / 2;
+        const centerY = canvasSize / 2;
+        const radius = canvasSize / 2.5;
+        
+        // Set background color based on icon type
+        let bgColor, symbolColor, symbol;
+        
+        switch(iconType) {
+            case 'for-sale':
+                bgColor = '#10b981'; // Green
+                symbolColor = '#ffffff';
+                symbol = '$'; // Dollar sign
+                break;
+            case 'closed':
+                bgColor = '#ef4444'; // Red
+                symbolColor = '#ffffff';
+                symbol = '✕'; // X mark
+                break;
+            case 'unoccupied':
+                bgColor = '#f59e0b'; // Orange
+                symbolColor = '#ffffff';
+                symbol = '⌂'; // House symbol
+                break;
+            default:
+                bgColor = '#6b7280'; // Gray
+                symbolColor = '#ffffff';
+                symbol = '?';
+        }
+        
+        // Draw outer glow
+        const gradient = context.createRadialGradient(centerX, centerY, radius * 0.8, centerX, centerY, radius * 1.2);
+        gradient.addColorStop(0, bgColor + 'ff');
+        gradient.addColorStop(1, bgColor + '00');
+        context.fillStyle = gradient;
+        context.fillRect(0, 0, canvasSize, canvasSize);
+        
+        // Draw main circle
+        context.beginPath();
+        context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+        context.fillStyle = bgColor;
+        context.fill();
+        
+        // Draw border
+        context.strokeStyle = '#ffffff';
+        context.lineWidth = 6;
+        context.stroke();
+        
+        // Draw symbol
+        context.font = `bold ${radius * 1.4}px Arial`;
+        context.fillStyle = symbolColor;
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText(symbol, centerX, centerY);
+        
+        // Create sprite from canvas
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.needsUpdate = true;
+        
+        const spriteMaterial = new THREE.SpriteMaterial({ 
+            map: texture,
+            transparent: true,
+            depthTest: true,
+            depthWrite: false,
+            opacity: 0.9
+        });
+        
+        const sprite = new THREE.Sprite(spriteMaterial);
+        
+        // Set scale based on camera distance
+        this.updateSpriteScale(sprite, size);
+        
+        return sprite;
+    }
+
+    /**
+     * Update floating icons based on tile state
+     * @param {Object} tileData - Tile data object
+     */
+    updateFloatingIcon(tileData) {
+        if (!this.floatingIconsEnabled) return;
+
+        const { id, row, col, isListed, closed, occupiedBy, type } = tileData;
+        const tileKey = id;
+
+        // Determine which icon should be shown (priority order)
+        let iconType = null;
+
+        if (isListed) {
+            iconType = 'for-sale';
+        } else if (type === 'store' && closed) {
+            iconType = 'closed';
+        } else if (type === 'home' && !occupiedBy) {
+            iconType = 'unoccupied';
+        }
+
+        // Get existing icon if any
+        const existingIcon = this.floatingIcons.get(tileKey);
+
+        if (iconType) {
+            // Icon should be shown
+            if (!existingIcon || existingIcon.type !== iconType) {
+                // Remove old icon if it exists
+                if (existingIcon) {
+                    this.scene.remove(existingIcon.sprite);
+                    existingIcon.sprite.material.map.dispose();
+                    existingIcon.sprite.material.dispose();
+                }
+
+                // Create new icon
+                const sprite = this.createIconSprite(iconType, 0.4);
+                const baseY = 1.5; // Height above tile
+                sprite.position.set(col + 0.5, baseY, row + 0.5);
+                this.scene.add(sprite);
+
+                this.floatingIcons.set(tileKey, {
+                    sprite: sprite,
+                    type: iconType,
+                    baseY: baseY,
+                    time: 0
+                });
+            }
+        } else {
+            // No icon should be shown, remove if exists
+            if (existingIcon) {
+                this.scene.remove(existingIcon.sprite);
+                existingIcon.sprite.material.map.dispose();
+                existingIcon.sprite.material.dispose();
+                this.floatingIcons.delete(tileKey);
+            }
+        }
+    }
+
+    /**
+     * Remove floating icon for a specific tile
+     * @param {string} tileKey - Tile identifier
+     */
+    removeFloatingIcon(tileKey) {
+        const icon = this.floatingIcons.get(tileKey);
+        if (icon) {
+            this.scene.remove(icon.sprite);
+            icon.sprite.material.map.dispose();
+            icon.sprite.material.dispose();
+            this.floatingIcons.delete(tileKey);
+        }
+    }
+
+    /**
+     * Animate all floating icons (called each frame)
+     */
+    animateFloatingIcons() {
+        if (!this.floatingIconsEnabled) return;
+
+        this.iconAnimationTime += 0.02; // Increment animation time
+
+        this.floatingIcons.forEach((iconData, tileKey) => {
+            const { sprite, baseY, time } = iconData;
+
+            // Create a unique phase offset for each icon based on its position
+            const phaseOffset = (sprite.position.x + sprite.position.z) * 0.5;
+
+            // Floating animation: smooth sine wave
+            const floatOffset = Math.sin(this.iconAnimationTime + phaseOffset) * 0.15;
+            sprite.position.y = baseY + floatOffset;
+
+            // Slight rotation for visual interest
+            sprite.material.rotation = Math.sin(this.iconAnimationTime * 0.5 + phaseOffset) * 0.1;
+        });
+    }
+
+    /**
+     * Update all floating icons when camera distance changes
+     */
+    updateAllFloatingIconScales() {
+        if (!this.floatingIconsEnabled) return;
+
+        this.floatingIcons.forEach((iconData) => {
+            this.updateSpriteScale(iconData.sprite, 0.4);
+        });
+    }
+
+    /**
+     * Enable or disable floating icons
+     * @param {boolean} enabled - Whether to enable floating icons
+     */
+    setFloatingIconsEnabled(enabled) {
+        if (this.floatingIconsEnabled === enabled) return;
+
+        this.floatingIconsEnabled = enabled;
+
+        if (!enabled) {
+            // Clear all existing floating icons
+            this.floatingIcons.forEach((iconData) => {
+                this.scene.remove(iconData.sprite);
+                iconData.sprite.material.map.dispose();
+                iconData.sprite.material.dispose();
+            });
+            this.floatingIcons.clear();
+        } else {
+            // Re-create floating icons for all existing tiles
+            this.tileMap.forEach((mesh, tileId) => {
+                const tileData = mesh.userData.tileData;
+                if (tileData) {
+                    this.updateFloatingIcon(tileData);
+                }
+            });
+        }
+    }
+
+    /**
+     * Toggle floating icons on/off
+     */
+    toggleFloatingIcons() {
+        this.setFloatingIconsEnabled(!this.floatingIconsEnabled);
+    }
+
     updateCameraPosition() {
         const x = this.cameraTarget.x + Math.cos(this.cameraRotation) * this.cameraDistance * Math.cos(this.cameraElevation);
         const y = this.cameraTarget.y + Math.sin(this.cameraElevation) * this.cameraDistance;
@@ -598,6 +930,27 @@ class MinuteMogul3DRenderer {
         
         this.camera.position.set(x, y, z);
         this.camera.lookAt(this.cameraTarget);
+    }
+
+    /**
+     * Update smooth camera transitions (lerp towards target destination)
+     */
+    updateCameraTransition() {
+        if (this.cameraTransitioning) {
+            // Calculate distance to target
+            const distance = this.cameraTarget.distanceTo(this.cameraTargetDestination);
+            
+            // If we're close enough, snap to final position and stop transitioning
+            if (distance < 0.01) {
+                this.cameraTarget.copy(this.cameraTargetDestination);
+                this.cameraTransitioning = false;
+                this.updateCameraPosition();
+            } else {
+                // Smoothly interpolate towards target using lerp
+                this.cameraTarget.lerp(this.cameraTargetDestination, this.cameraTransitionSpeed);
+                this.updateCameraPosition();
+            }
+        }
     }
     
     /**
@@ -608,6 +961,8 @@ class MinuteMogul3DRenderer {
         
         // Center camera on grid
         this.cameraTarget.set(this.gridSize / 2, 0, this.gridSize / 2);
+        this.cameraTargetDestination.copy(this.cameraTarget);
+        this.cameraTransitioning = false;
         
         if (this.isBirdEyeView) {
             // Switch to bird's eye view
@@ -640,6 +995,9 @@ class MinuteMogul3DRenderer {
             
             // Remove from tileMap immediately to prevent any race conditions
             this.tileMap.delete(key);
+            
+            // Remove floating icon if exists
+            this.removeFloatingIcon(key);
             
             // Clear any highlight state on the old mesh
             if (this.hoveredTile === oldMesh) {
@@ -707,6 +1065,9 @@ class MinuteMogul3DRenderer {
         this.scene.add(mesh);
         this.tileMap.set(key, mesh);
         
+        // Update floating icon based on tile state
+        this.updateFloatingIcon(tileData);
+        
         //console.log(`Added new tile ${key} (${type} level ${level}) to scene`);
         
         return mesh;
@@ -716,13 +1077,27 @@ class MinuteMogul3DRenderer {
      * Create 3D mesh for a specific tile type
      */
     async createTileMesh(tileData, ownerColor) {
-        const { type, level = 1, ownerId } = tileData;
+        const { id, type, level = 1, ownerId } = tileData;
         
-        // Base tile (ground)
+        // Get or create a persistent seed for this tile
+        if (!this.tileDecorationSeeds.has(id)) {
+            // Create a seed based on tile ID using hash function for better distribution
+            const seedValue = this.hashString(id);
+            this.tileDecorationSeeds.set(id, seedValue);
+        }
+        const tileSeed = this.tileDecorationSeeds.get(id);
+        const rng = (offset = 0) => this.seededRandom(tileSeed + offset);
+        
+        // Base tile (ground) - ALL tiles now have grass
         const baseHeight = 0.05;
         const baseGeometry = new THREE.BoxGeometry(0.95, baseHeight, 0.95);
+        
+        // All tiles get grass color variations for natural look
+        const grassColors = [0x6b8e6f, 0x7a9f7e, 0x5f7d63, 0x698c6d];
+        const baseColor = grassColors[Math.floor(rng(0) * grassColors.length)];
+        
         const baseMaterial = new THREE.MeshStandardMaterial({
-            color: this.parseColor(ownerColor) || 0xf8fafc,
+            color: baseColor,
             roughness: 0.7,
             metalness: 0.1
         });
@@ -754,10 +1129,24 @@ class MinuteMogul3DRenderer {
             building.position.y = baseHeight;
             group.add(building);
         } else if (type === 'natural') {
-            // Natural tiles get a different appearance
-            const tree = this.createNaturalDecoration();
+            // Natural tiles get a different appearance (using seed)
+            const tree = this.createNaturalDecoration(tileSeed + 1000);
             tree.position.y = baseHeight;
             group.add(tree);
+        } else {
+            // Empty tiles get random decorations (60% chance, using seed)
+            if (rng(999) < 0.6) {
+                const decoration = this.createGroundDecoration(tileSeed + 2000);
+                decoration.position.y = baseHeight;
+                group.add(decoration);
+            }
+        }
+        
+        // Add ownership flag if tile is owned by a player (not city/natural)
+        if (ownerId && ownerColor && ownerId !== 'city' && ownerId !== 'natural') {
+            const flag = this.createOwnershipFlag(ownerColor);
+            flag.position.set(0.35, baseHeight, -0.35); // Near the corner of the tile
+            group.add(flag);
         }
         
         return group;
@@ -1407,9 +1796,73 @@ class MinuteMogul3DRenderer {
     }
     
     /**
+     * Hash a string to a number for seed generation
+     * Uses a simple but effective hash algorithm for better distribution
+     */
+    hashString(str) {
+        let hash = 0;
+        for (let i = 0; i < str.length; i++) {
+            const char = str.charCodeAt(i);
+            hash = ((hash << 5) - hash) + char;
+            hash = hash & hash; // Convert to 32bit integer
+        }
+        // Make it positive and in a reasonable range
+        return Math.abs(hash) % 100000;
+    }
+    
+    /**
+     * Seeded random number generator for consistent decorations
+     * Uses multiple sine operations for better randomness
+     */
+    seededRandom(seed) {
+        // Use multiple operations to break up patterns
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+    }
+    
+    /**
      * Create natural decoration (tree/park)
      */
-    createNaturalDecoration() {
+    createNaturalDecoration(seed = Math.random() * 10000) {
+        const rng = (offset = 0) => this.seededRandom(seed + offset);
+        // For natural type tiles, create a more elaborate park scene
+        const group = new THREE.Group();
+        
+        // Add 1-2 trees
+        const treeCount = rng(1) > 0.5 ? 2 : 1;
+        for (let i = 0; i < treeCount; i++) {
+            const tree = this.createTree(seed + 10 + i * 100);
+            tree.position.set(
+                (rng(2 + i * 2) - 0.5) * 0.4,
+                0,
+                (rng(3 + i * 2) - 0.5) * 0.4
+            );
+            group.add(tree);
+        }
+        
+        // Add 2-4 bushes
+        const bushCount = Math.floor(rng(4) * 3) + 2;
+        for (let i = 0; i < bushCount; i++) {
+            const bush = this.createBush(seed + 500 + i * 100);
+            bush.position.set(
+                (rng(5 + i * 2) - 0.5) * 0.7,
+                0,
+                (rng(6 + i * 2) - 0.5) * 0.7
+            );
+            group.add(bush);
+        }
+        
+        return group;
+    }
+    
+    /**
+     * Create a single tree
+     */
+    createTree(seed = Math.random() * 10000) {
+        const rng = (offset = 0) => this.seededRandom(seed + offset);
+        const group = new THREE.Group();
+        
+        // Tree trunk
         const trunkGeometry = new THREE.CylinderGeometry(0.05, 0.08, 0.3, 8);
         const trunkMaterial = new THREE.MeshStandardMaterial({
             color: 0x8b4513,
@@ -1417,18 +1870,373 @@ class MinuteMogul3DRenderer {
         });
         const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
         trunk.position.y = 0.15;
+        trunk.castShadow = true;
+        group.add(trunk);
         
-        const foliageGeometry = new THREE.SphereGeometry(0.2, 8, 8);
-        const foliageMaterial = new THREE.MeshStandardMaterial({
-            color: 0x22c55e,
+        // Tree foliage (2-3 spheres for more volume)
+        const foliageColors = [0x22c55e, 0x16a34a, 0x15803d];
+        const foliageColor = foliageColors[Math.floor(rng(1) * foliageColors.length)];
+        
+        for (let i = 0; i < 3; i++) {
+            const foliageGeometry = new THREE.SphereGeometry(0.15 + rng(2 + i) * 0.1, 8, 8);
+            const foliageMaterial = new THREE.MeshStandardMaterial({
+                color: foliageColor,
+                roughness: 0.8
+            });
+            const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+            foliage.position.set(
+                (rng(3 + i * 2) - 0.5) * 0.1,
+                0.35 + i * 0.1,
+                (rng(4 + i * 2) - 0.5) * 0.1
+            );
+            foliage.castShadow = true;
+            group.add(foliage);
+        }
+        
+        return group;
+    }
+    
+    /**
+     * Create a bush
+     */
+    createBush(seed = Math.random() * 10000) {
+        const rng = (offset = 0) => this.seededRandom(seed + offset);
+        const group = new THREE.Group();
+        const bushColors = [0x22c55e, 0x16a34a, 0x4ade80];
+        const bushColor = bushColors[Math.floor(rng(1) * bushColors.length)];
+        
+        // Create multiple small spheres to form a bush
+        const sphereCount = Math.floor(rng(2) * 3) + 2;
+        for (let i = 0; i < sphereCount; i++) {
+            const geometry = new THREE.SphereGeometry(0.08 + rng(3 + i) * 0.05, 6, 6);
+            const material = new THREE.MeshStandardMaterial({
+                color: bushColor,
+                roughness: 0.9
+            });
+            const sphere = new THREE.Mesh(geometry, material);
+            sphere.position.set(
+                (rng(4 + i * 3) - 0.5) * 0.15,
+                0.05 + rng(5 + i * 3) * 0.08,
+                (rng(6 + i * 3) - 0.5) * 0.15
+            );
+            sphere.castShadow = true;
+            group.add(sphere);
+        }
+        
+        return group;
+    }
+    
+    /**
+     * Create a decorative rock
+     */
+    createRock(seed = Math.random() * 10000) {
+        const rng = (offset = 0) => this.seededRandom(seed + offset);
+        const group = new THREE.Group();
+        const rockColors = [0x78716c, 0x57534e, 0x44403c];
+        const rockColor = rockColors[Math.floor(rng(1) * rockColors.length)];
+        
+        // Create an irregular rock shape
+        const geometry = new THREE.DodecahedronGeometry(0.08 + rng(2) * 0.05, 0);
+        const material = new THREE.MeshStandardMaterial({
+            color: rockColor,
+            roughness: 0.95,
+            metalness: 0.1
+        });
+        const rock = new THREE.Mesh(geometry, material);
+        rock.position.y = 0.04;
+        rock.rotation.set(
+            rng(3) * Math.PI,
+            rng(4) * Math.PI,
+            rng(5) * Math.PI
+        );
+        rock.castShadow = true;
+        group.add(rock);
+        
+        return group;
+    }
+    
+    /**
+     * Create decorative flowers
+     */
+    createFlowers(seed = Math.random() * 10000) {
+        const rng = (offset = 0) => this.seededRandom(seed + offset);
+        const group = new THREE.Group();
+        const flowerColors = [0xef4444, 0xf59e0b, 0xeab308, 0xec4899, 0xa855f7, 0xffffff];
+        
+        // Create 3-5 small flowers
+        const flowerCount = Math.floor(rng(1) * 3) + 3;
+        for (let i = 0; i < flowerCount; i++) {
+            // Flower stem (very thin cylinder)
+            const stemGeometry = new THREE.CylinderGeometry(0.01, 0.01, 0.1, 4);
+            const stemMaterial = new THREE.MeshStandardMaterial({
+                color: 0x22c55e,
+                roughness: 0.8
+            });
+            const stem = new THREE.Mesh(stemGeometry, stemMaterial);
+            stem.position.set(
+                (rng(2 + i * 2) - 0.5) * 0.2,
+                0.05,
+                (rng(3 + i * 2) - 0.5) * 0.2
+            );
+            group.add(stem);
+            
+            // Flower head (small sphere)
+            const flowerColor = flowerColors[Math.floor(rng(4 + i) * flowerColors.length)];
+            const flowerGeometry = new THREE.SphereGeometry(0.03, 6, 6);
+            const flowerMaterial = new THREE.MeshStandardMaterial({
+                color: flowerColor,
+                roughness: 0.4
+            });
+            const flower = new THREE.Mesh(flowerGeometry, flowerMaterial);
+            flower.position.copy(stem.position);
+            flower.position.y = 0.1;
+            group.add(flower);
+        }
+        
+        return group;
+    }
+    
+    /**
+     * Create a decorative bench (50% smaller)
+     */
+    createBench(seed = Math.random() * 10000) {
+        const group = new THREE.Group();
+        const woodColor = 0x8b4513;
+
+        // Bench seat (50% smaller)
+        const seatGeometry = new THREE.BoxGeometry(0.2, 0.015, 0.075);
+        const seatMaterial = new THREE.MeshStandardMaterial({
+            color: woodColor,
             roughness: 0.8
         });
-        const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
-        foliage.position.y = 0.4;
+        const seat = new THREE.Mesh(seatGeometry, seatMaterial);
+        seat.position.y = 0.05;
+        seat.castShadow = true;
+        group.add(seat);
+
+        // Bench backrest (50% smaller)
+        const backrestGeometry = new THREE.BoxGeometry(0.2, 0.075, 0.015);
+        const backrestMaterial = new THREE.MeshStandardMaterial({
+            color: woodColor,
+            roughness: 0.8
+        });
+        const backrest = new THREE.Mesh(backrestGeometry, backrestMaterial);
+        backrest.position.set(0, 0.075, -0.03);
+        backrest.castShadow = true;
+        group.add(backrest);
+
+        // Bench legs (4) (50% smaller)
+        const legGeometry = new THREE.CylinderGeometry(0.01, 0.01, 0.05, 6);
+        const legMaterial = new THREE.MeshStandardMaterial({
+            color: 0x57534e,
+            roughness: 0.9
+        });
+
+        const legPositions = [
+            [-0.075, 0.025, 0.025],
+            [0.075, 0.025, 0.025],
+            [-0.075, 0.025, -0.025],
+            [0.075, 0.025, -0.025]
+        ];
+        
+        legPositions.forEach(pos => {
+            const leg = new THREE.Mesh(legGeometry, legMaterial);
+            leg.position.set(...pos);
+            leg.castShadow = true;
+            group.add(leg);
+        });
+        
+        return group;
+    }
+    
+    /**
+     * Create a simple lamp post
+     */
+    createLampPost(seed = Math.random() * 10000) {
+        const group = new THREE.Group();
+        
+        // Lamp post pole
+        const poleGeometry = new THREE.CylinderGeometry(0.02, 0.025, 0.5, 8);
+        const poleMaterial = new THREE.MeshStandardMaterial({
+            color: 0x404040,
+            roughness: 0.7,
+            metalness: 0.6
+        });
+        const pole = new THREE.Mesh(poleGeometry, poleMaterial);
+        pole.position.y = 0.25;
+        pole.castShadow = true;
+        group.add(pole);
+        
+        // Lamp head
+        const lampGeometry = new THREE.SphereGeometry(0.06, 8, 8);
+        const lampMaterial = new THREE.MeshStandardMaterial({
+            color: 0xfef3c7,
+            roughness: 0.3,
+            emissive: 0xfef3c7,
+            emissiveIntensity: 0.3
+        });
+        const lamp = new THREE.Mesh(lampGeometry, lampMaterial);
+        lamp.position.y = 0.5;
+        group.add(lamp);
+        
+        return group;
+    }
+    
+    /**
+     * Create random ground decoration for empty tiles
+     */
+    createGroundDecoration(seed = Math.random() * 10000) {
+        const rng = (offset = 0) => this.seededRandom(seed + offset);
+        const decorationTypes = [
+            { type: 'bush', weight: 0.3 },
+            { type: 'rock', weight: 0.25 },
+            { type: 'flowers', weight: 0.25 },
+            { type: 'tree', weight: 0.15 },
+            { type: 'bench', weight: 0.03 },
+            { type: 'lamp', weight: 0.02 }
+        ];
+        
+        // Select decoration type based on weights
+        const random = rng(1);
+        let cumulativeWeight = 0;
+        let selectedType = 'bush';
+        
+        for (const decoration of decorationTypes) {
+            cumulativeWeight += decoration.weight;
+            if (random <= cumulativeWeight) {
+                selectedType = decoration.type;
+                break;
+            }
+        }
         
         const group = new THREE.Group();
-        group.add(trunk);
-        group.add(foliage);
+        
+        // Create the selected decoration type
+        switch (selectedType) {
+            case 'tree':
+                group.add(this.createTree(seed + 100));
+                break;
+            case 'bush':
+                // Add 1-2 bushes
+                const bushCount = rng(2) > 0.6 ? 2 : 1;
+                for (let i = 0; i < bushCount; i++) {
+                    const bush = this.createBush(seed + 200 + i * 100);
+                    bush.position.set(
+                        (rng(3 + i * 2) - 0.5) * 0.4,
+                        0,
+                        (rng(4 + i * 2) - 0.5) * 0.4
+                    );
+                    group.add(bush);
+                }
+                break;
+            case 'rock':
+                // Add 1-3 rocks
+                const rockCount = Math.floor(rng(5) * 3) + 1;
+                for (let i = 0; i < rockCount; i++) {
+                    const rock = this.createRock(seed + 300 + i * 100);
+                    rock.position.set(
+                        (rng(6 + i * 2) - 0.5) * 0.5,
+                        0,
+                        (rng(7 + i * 2) - 0.5) * 0.5
+                    );
+                    group.add(rock);
+                }
+                break;
+            case 'flowers':
+                group.add(this.createFlowers(seed + 400));
+                break;
+            case 'bench':
+                const bench = this.createBench(seed + 500);
+                bench.rotation.y = rng(8) * Math.PI * 2;
+                group.add(bench);
+                break;
+            case 'lamp':
+                group.add(this.createLampPost(seed + 600));
+                break;
+        }
+        
+        return group;
+    }
+    
+    /**
+     * Create an ownership flag with player color
+     */
+    createOwnershipFlag(ownerColor) {
+        const group = new THREE.Group();
+        
+        // Parse the owner color
+        const flagColor = this.parseColor(ownerColor) || 0xff0000;
+        
+        // Flag pole (thin cylinder)
+        const poleHeight = 0.45;
+        const poleGeometry = new THREE.CylinderGeometry(0.015, 0.015, poleHeight, 8);
+        const poleMaterial = new THREE.MeshStandardMaterial({
+            color: 0x303030,
+            roughness: 0.6,
+            metalness: 0.7
+        });
+        const pole = new THREE.Mesh(poleGeometry, poleMaterial);
+        pole.position.y = poleHeight / 2;
+        pole.castShadow = true;
+        group.add(pole);
+        
+        // Create 3D triangular pennant flag using custom geometry
+        const flagWidth = 0.18;
+        const flagHeight = 0.12;
+        const flagThickness = 0.008;
+        
+        // Create a 3D triangular flag shape
+        const shape = new THREE.Shape();
+        shape.moveTo(0, 0);
+        shape.lineTo(0, flagHeight);
+        shape.lineTo(flagWidth, flagHeight / 2);
+        shape.lineTo(0, 0);
+        
+        const extrudeSettings = {
+            depth: flagThickness,
+            bevelEnabled: true,
+            bevelThickness: 0.002,
+            bevelSize: 0.002,
+            bevelSegments: 2
+        };
+        
+        const flagGeometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+        const flagMaterial = new THREE.MeshStandardMaterial({
+            color: flagColor,
+            roughness: 0.5,
+            metalness: 0.2
+        });
+        const flag = new THREE.Mesh(flagGeometry, flagMaterial);
+        
+        // Position flag at top of pole, centered on thickness
+        flag.position.set(0.015, poleHeight - flagHeight / 2, -flagThickness / 2);
+        flag.castShadow = true;
+        flag.receiveShadow = true;
+        group.add(flag);
+        
+        // Add pole top cap (sphere)
+        const capGeometry = new THREE.SphereGeometry(0.02, 8, 8);
+        const capMaterial = new THREE.MeshStandardMaterial({
+            color: 0x202020,
+            roughness: 0.4,
+            metalness: 0.8
+        });
+        const cap = new THREE.Mesh(capGeometry, capMaterial);
+        cap.position.y = poleHeight;
+        cap.castShadow = true;
+        group.add(cap);
+        
+        // Flag base (small sphere)
+        const baseGeometry = new THREE.SphereGeometry(0.025, 8, 8);
+        const baseMaterial = new THREE.MeshStandardMaterial({
+            color: 0x202020,
+            roughness: 0.5,
+            metalness: 0.8
+        });
+        const base = new THREE.Mesh(baseGeometry, baseMaterial);
+        base.position.y = 0.01;
+        base.castShadow = true;
+        group.add(base);
         
         return group;
     }
@@ -1532,6 +2340,16 @@ class MinuteMogul3DRenderer {
             });
         });
         this.tileMap.clear();
+
+        // Clear all floating icons
+        if (this.floatingIconsEnabled) {
+            this.floatingIcons.forEach((iconData) => {
+                this.scene.remove(iconData.sprite);
+                iconData.sprite.material.map.dispose();
+                iconData.sprite.material.dispose();
+            });
+            this.floatingIcons.clear();
+        }
 
         // Clear sticky tile state
         this.stickyTile = null;
@@ -1675,6 +2493,10 @@ class MinuteMogul3DRenderer {
         if (cameraChanged) {
             this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
             this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
+            
+            // Cancel any ongoing camera transition when manually moving
+            this.cameraTransitioning = false;
+            this.cameraTargetDestination.copy(this.cameraTarget);
         }
         
         // Q/E for horizontal rotation
@@ -1830,6 +2652,10 @@ class MinuteMogul3DRenderer {
                     this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
                     this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
                     
+                    // Cancel any ongoing camera transition when manually dragging
+                    this.cameraTransitioning = false;
+                    this.cameraTargetDestination.copy(this.cameraTarget);
+                    
                     this.updateCameraPosition();
                 }
             }
@@ -1914,6 +2740,7 @@ class MinuteMogul3DRenderer {
 
         // Update grid label scales to maintain constant screen size
         this.updateAllGridLabelScales();
+        this.updateAllFloatingIconScales();
     }
     
     /**
@@ -1948,9 +2775,9 @@ class MinuteMogul3DRenderer {
         if (intersectedTile && this.onTileClick) {
             const tileData = intersectedTile.userData.tileData;
 
-            // Move camera to center on the clicked tile
-            this.cameraTarget.set(tileData.col + 0.5, 0, tileData.row + 0.5);
-            this.updateCameraPosition();
+            // Set target destination for smooth camera transition
+            this.cameraTargetDestination.set(tileData.col + 0.5, 0, tileData.row + 0.5);
+            this.cameraTransitioning = true;
 
             // Calculate screen position of the tile after camera move
             // Use a slightly elevated Y position to avoid positioning at ground level
@@ -2053,6 +2880,10 @@ class MinuteMogul3DRenderer {
                     this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
                     this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
                     
+                    // Cancel any ongoing camera transition when manually dragging
+                    this.cameraTransitioning = false;
+                    this.cameraTargetDestination.copy(this.cameraTarget);
+                    
                     this.updateCameraPosition();
                 }
             }
@@ -2125,6 +2956,10 @@ class MinuteMogul3DRenderer {
                     
                     this.cameraTarget.x = Math.max(0, Math.min(this.gridSize, this.cameraTarget.x));
                     this.cameraTarget.z = Math.max(0, Math.min(this.gridSize, this.cameraTarget.z));
+                    
+                    // Cancel any ongoing camera transition when manually panning
+                    this.cameraTransitioning = false;
+                    this.cameraTargetDestination.copy(this.cameraTarget);
                 }
             }
 
@@ -2141,6 +2976,7 @@ class MinuteMogul3DRenderer {
 
             // Update grid label scales to maintain constant screen size
             this.updateAllGridLabelScales();
+            this.updateAllFloatingIconScales();
 
             this.lastTouchDistance = distance;
             this.lastTouchAngle = currentAngle;
@@ -2518,6 +3354,7 @@ class MinuteMogul3DRenderer {
 
         // Update grid label scales to maintain constant screen size
         this.updateAllGridLabelScales();
+        this.updateAllFloatingIconScales();
     }
     
     /**
@@ -2529,6 +3366,9 @@ class MinuteMogul3DRenderer {
         // Process keyboard input for camera controls
         this.processKeyboardInput();
 
+        // Update smooth camera transitions
+        this.updateCameraTransition();
+
         // Maintain sticky tile highlighting
         this.maintainStickyHighlighting();
 
@@ -2537,6 +3377,9 @@ class MinuteMogul3DRenderer {
 
         // Update hotspot particle effects
         this.animateHotspotEffects();
+
+        // Animate floating icons
+        this.animateFloatingIcons();
 
         // Render with post-processing
         if (this.composer) {

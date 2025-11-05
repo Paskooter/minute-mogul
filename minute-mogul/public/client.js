@@ -3653,6 +3653,61 @@ socket.on('gameOver', (payload) => {
     Toast.show('Game Over!', 'info', { ttl: 5000 });
 });
 
+// Handle world reset event (daily reset at 5 AM EST)
+socket.on('worldReset', (payload) => {
+    console.log('[World Reset] World has been reset:', payload.message);
+    Toast.show(payload.message, 'warning', { ttl: 8000 });
+});
+
+// Handle force disconnect (used for daily reset)
+socket.on('forceDisconnect', (payload) => {
+    console.log('[Force Disconnect]', payload.reason);
+    
+    // Show a modal or overlay to inform the player
+    const overlay = document.createElement('div');
+    overlay.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.9);
+        z-index: 10000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        backdrop-filter: blur(8px);
+    `;
+    
+    overlay.innerHTML = `
+        <div style="text-align: center; color: white; max-width: 600px; padding: 40px;">
+            <div style="font-size: 72px; margin-bottom: 20px;">🔄</div>
+            <h2 style="font-size: 36px; margin-bottom: 15px; font-weight: 700;">World Reset</h2>
+            <p style="font-size: 20px; color: rgba(255, 255, 255, 0.9); margin-bottom: 30px;">${payload.reason}</p>
+            ${payload.canRejoin ? `
+                <button onclick="window.location.reload()" style="
+                    background: linear-gradient(135deg, #ff6b00 0%, #ff0064 100%);
+                    color: white;
+                    border: none;
+                    padding: 15px 40px;
+                    border-radius: 50px;
+                    font-size: 18px;
+                    font-weight: 700;
+                    cursor: pointer;
+                    box-shadow: 0 6px 25px rgba(255, 107, 0, 0.5);
+                    text-transform: uppercase;
+                    letter-spacing: 1px;
+                ">
+                    Rejoin Game
+                </button>
+            ` : ''}
+        </div>
+    `;
+    
+    document.body.appendChild(overlay);
+});
+
 // Marketplace functionality
 let marketplaceState = {
     listings: [],

@@ -5,7 +5,7 @@ const { Server } = require('socket.io');
 const crypto = require('crypto');
 require('dotenv').config();
 
-const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL, calculatePlayerNetWorth, isEligibleForLoan, getMaxBorrowAmount, calculateDailyInterestRate, calculateDailyInterest, isInForeclosure, seizeAbandonedPlayerAssets, updatePlayerActivity } = require('./game/gameState');
+const { createGameState, initializeGameState, addPlayerToGameState, removePlayerFromGameState, getTileById, DEFAULT_VALUES, CITY_HALL_TIERS, CITY_HALL_FOUNDATION_COST, getCityHallTier, getNextCityHallTier, getCityHallStatus, addPlayerIfNotExists, startTutorial, endTutorial, advanceTutorialStep, setTutorialGuidance, completeTutorialStep, WORKPLACE_BASE_CAPACITY, WORKPLACE_BASE_ALLOWANCE_CAP, WORKPLACE_ALLOWANCE_INCREASE, WORKPLACE_CAPACITY_PER_LEVEL, WORKPLACE_ALLOWANCE_CAP_PER_LEVEL, calculatePlayerNetWorth, isEligibleForLoan, getMaxBorrowAmount, calculateDailyInterestRate, calculateDailyInterest, isInForeclosure } = require('./game/gameState');
 const { startGameLoop, processDayCycle, PERSISTENT_MODE_TICK_MS } = require('./game/gameLoop');
 
 const PORT = process.env.PORT || 3766;
@@ -14,81 +14,114 @@ const PORT = process.env.PORT || 3766;
 const rooms = {};
 const gameLoops = {}; // Store game loop intervals per room
 
-// Persistent mode: Inactivity monitor
-const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
-const INACTIVITY_CHECK_INTERVAL_MS = 30 * 1000; // Check every 30 seconds
+// Persistent mode: Daily reset system
+/**
+ * Schedules the next daily reset at 5:00 AM EST
+ * Resets the global game state completely for a fresh start
+ */
+function scheduleDailyReset() {
+	const now = new Date();
+	
+	// Convert current time to EST
+	const estOffset = -5 * 60; // EST is UTC-5
+	const utcTime = now.getTime() + (now.getTimezoneOffset() * 60000);
+	const estTime = new Date(utcTime + (estOffset * 60000));
+	
+	// Calculate next 5:00 AM EST
+	const nextReset = new Date(estTime);
+	nextReset.setHours(5, 0, 0, 0);
+	
+	// If we've already passed 5 AM today, schedule for tomorrow
+	if (estTime >= nextReset) {
+		nextReset.setDate(nextReset.getDate() + 1);
+	}
+	
+	// Convert back to local time for scheduling
+	const localNextReset = new Date(nextReset.getTime() - (estOffset * 60000) - (now.getTimezoneOffset() * 60000));
+	const msUntilReset = localNextReset.getTime() - now.getTime();
+	
+	console.log(`[Daily Reset] Next reset scheduled for: ${nextReset.toLocaleString('en-US', { timeZone: 'America/New_York' })} EST (in ${Math.round(msUntilReset / 1000 / 60 / 60)} hours)`);
+	
+	// Schedule the reset
+	setTimeout(() => {
+		performDailyReset();
+		// Reschedule for the next day
+		scheduleDailyReset();
+	}, msUntilReset);
+}
 
 /**
- * Global inactivity monitor for persistent game modes
- * Checks all rooms for inactive players and triggers asset seizure
+ * Performs the daily reset of the global game world
  */
-function checkInactivity() {
-	const now = Date.now();
+function performDailyReset() {
+	console.log('[Daily Reset] Performing daily reset at 5:00 AM EST...');
 	
-	for (const roomId in rooms) {
-		const room = rooms[roomId];
-		
-		// Only check persistent mode rooms that are currently running
-		if (!room || !room.isPersistentMode || !room.gameStarted || !room.gameState) {
-			continue;
+	const PERSISTENT_WORLD_ID = 'GLOBAL';
+	const room = rooms[PERSISTENT_WORLD_ID];
+	
+	if (!room || !room.isPersistentMode) {
+		console.error('[Daily Reset] Global world not found or not in persistent mode');
+		return;
+	}
+	
+	try {
+		// Stop the current game loop
+		if (gameLoops[PERSISTENT_WORLD_ID]) {
+			clearInterval(gameLoops[PERSISTENT_WORLD_ID]);
+			delete gameLoops[PERSISTENT_WORLD_ID];
 		}
 		
-		const gameState = room.gameState;
-		const inactivePlayers = [];
+		// Clear all connected players from the room
+		room.players = {};
 		
-		// Check each player's last activity
-		for (const playerId in gameState.players) {
-			const player = gameState.players[playerId];
-			
-			if (player && player.lastActivity) {
-				const inactiveTime = now - player.lastActivity;
-				
-				if (inactiveTime > INACTIVITY_TIMEOUT_MS) {
-					inactivePlayers.push(playerId);
+		// Reinitialize the game state
+		room.gameState = createGameState(room.gridSize);
+		initializeGameState(room.gameState);
+		
+		// Prime the economy with 3 silent day cycles
+		console.log('[Daily Reset] Priming economy with 3 silent day cycles...');
+		const initialDay = room.gameState.day;
+		
+		for (let i = 0; i < 3; i++) {
+			processDayCycle(io, room.gameState, null, null);
+		}
+		
+		// Reset day counter to starting value
+		room.gameState.day = initialDay;
+		
+		// Keep the room paused until someone joins
+		room.paused = true;
+		room.gameStarted = true;
+		
+		// Broadcast reset notification to any connected clients
+		io.to(PERSISTENT_WORLD_ID).emit('worldReset', {
+			message: 'The world has been reset! Starting fresh at Day 1.',
+			timestamp: Date.now()
+		});
+		
+		// Disconnect all clients from the room (they'll need to rejoin)
+		const socketsInRoom = io.sockets.adapter.rooms.get(PERSISTENT_WORLD_ID);
+		if (socketsInRoom) {
+			for (const socketId of socketsInRoom) {
+				const socket = io.sockets.sockets.get(socketId);
+				if (socket) {
+					socket.leave(PERSISTENT_WORLD_ID);
+					socket.emit('forceDisconnect', {
+						reason: 'Daily reset at 5:00 AM EST - Please rejoin to continue playing!',
+						canRejoin: true
+					});
 				}
 			}
 		}
 		
-		// Process each inactive player
-		for (const playerId of inactivePlayers) {
-			if (process.env.DEBUG === 'TRUE') {
-				console.log(`[Inactivity Monitor] Seizing assets for inactive player ${playerId} in room ${roomId}`);
-			}
-			
-			try {
-				// Trigger asset seizure & demolition
-				const results = seizeAbandonedPlayerAssets(playerId, gameState);
-				
-				// Log the seizure event
-				gameState.actionLog.unshift({
-					at: Date.now(),
-					type: 'abandoned_player_seizure',
-					playerId: playerId,
-					demolished: results.demolished,
-					seizedByCity: results.seizedByCity,
-					totalValue: results.totalValue,
-					message: `Player abandoned - ${results.demolished} properties demolished, ${results.seizedByCity} seized by city`
-				});
-				
-				// Broadcast update to all players in the room
-				io.to(roomId).emit('gameStateUpdate', gameState);
-				io.to(roomId).emit('playerAbandoned', {
-					playerId: playerId,
-					results: results
-				});
-				
-				if (process.env.DEBUG === 'TRUE') {
-					console.log(`[Inactivity Monitor] Seized ${results.demolished} demolished, ${results.seizedByCity} to city for ${playerId}`);
-				}
-			} catch (err) {
-				console.error(`[Inactivity Monitor] Error seizing assets for ${playerId}:`, err);
-			}
-		}
+		console.log('[Daily Reset] Reset complete! World is ready for new players.');
+	} catch (err) {
+		console.error('[Daily Reset] Error performing daily reset:', err);
 	}
 }
 
-// Start the global inactivity monitor
-const inactivityMonitor = setInterval(checkInactivity, INACTIVITY_CHECK_INTERVAL_MS);
+// Start the daily reset scheduler
+scheduleDailyReset();
 
 /*function generateRandomColorHex() {
 	// Generate a pastel-like color for visibility
@@ -1241,9 +1274,6 @@ io.on('connection', (socket) => {
             const player = room.gameState.players[pid];
 			if (!player) return;
 			
-			// Update player activity timestamp
-			updatePlayerActivity(pid, room.gameState);
-
 			const tile = getTileById(tileId, room.gameState);
 			if (!tile) throw new Error('Invalid tile');
 			if (tile.ownerId !== null && tile.ownerId !== 'natural') throw new Error('Tile is not purchasable');
@@ -1332,9 +1362,6 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, room, player, gameState } = context;
             
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
-            
 			const tileId = data && data.tileId;
 			const buildingType = data && data.buildingType;
             if (!['home', 'store', 'workplace', 'apartment'].includes(buildingType)) throw new Error('Invalid building type');
@@ -1412,9 +1439,6 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, gameState } = context;
             
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
-            
 			const tile = getTileById(data && data.tileId, gameState);
 			const rent = Number(data && data.rent);
 			if (!tile) throw new Error('Invalid tile');
@@ -1438,9 +1462,6 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, gameState } = context;
-            
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
             
 			const tile = getTileById(data && data.tileId, gameState);
 			const markup = Number(data && data.markup);
@@ -1466,9 +1487,6 @@ io.on('connection', (socket) => {
             }
 
             const { roomId, playerId, gameState } = context;
-
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
 
 			const tile = getTileById(data && data.tileId, gameState);
 			const unitIndex = Number(data && data.unitIndex);
@@ -1522,9 +1540,6 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, gameState } = context;
-            
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
             
 			const tile = getTileById(data && data.tileId, gameState);
 			if (!tile) throw new Error('Invalid tile');
@@ -1609,9 +1624,6 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, player, gameState } = context;
-            
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
             
 		const tile = getTileById(data && data.tileId, gameState);
 		if (!tile) throw new Error('Invalid tile');
@@ -1753,9 +1765,6 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, player, gameState } = context;
             
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
-            
 			const tile = getTileById(data && data.tileId, gameState);
 			if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
@@ -1843,9 +1852,6 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, gameState } = context;
             
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
-            
             const tile = getTileById(data && data.tileId, gameState);
             if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
@@ -1881,9 +1887,6 @@ io.on('connection', (socket) => {
             
             const { roomId, playerId, gameState } = context;
             
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
-            
             const tile = getTileById(data && data.tileId, gameState);
             if (!tile) throw new Error('Invalid tile');
             if (tile.ownerId !== playerId) throw new Error('Not owner');
@@ -1914,9 +1917,6 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, player, gameState } = context;
-            
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
             
             const tile = getTileById(data && data.tileId, gameState);
             if (!tile) throw new Error('Invalid tile');
@@ -2047,9 +2047,6 @@ io.on('connection', (socket) => {
             }
             
             const { roomId, playerId, player, gameState } = context;
-            
-            // Update player activity timestamp
-            updatePlayerActivity(playerId, gameState);
             
             const amount = data && data.amount;
             
@@ -2654,8 +2651,6 @@ io.on('connection', (socket) => {
                 return;
             }
             
-            // Update player activity timestamp
-            updatePlayerActivity(pid, room.gameState);
             
             const amount = Number(data && data.amount);
             if (!Number.isFinite(amount) || amount <= 0) {
@@ -2720,8 +2715,6 @@ io.on('connection', (socket) => {
                 return;
             }
             
-            // Update player activity timestamp
-            updatePlayerActivity(pid, room.gameState);
             
             const amount = Number(data && data.amount);
             if (!Number.isFinite(amount) || amount <= 0) {

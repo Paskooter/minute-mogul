@@ -1,6 +1,6 @@
 open sftp://pask@104.237.11.204/ -hostkey="ssh-ed25519 255 7snEktBDCbS5qNd0dWDitYOGtRJbzsvr1dvF681dBeU=" -privatekey="C:\Users\super\Documents\keys\droplet\private.ppk" -rawsettings Cipher="aes,chacha20,3des,WARN,des,blowfish,arcfour"
 
-synchronize remote "C:\Users\super\Documents\monopoly\minute-mogul" "/home/pask/minute-mogul" -filemask="| .env; node_modules/; .git/; fonts/; .next/; next/; memes/; logs/"
+synchronize remote "C:\Users\super\Documents\monopoly\minute-mogul" "/home/pask/minute-mogul" -filemask="| .env; node_modules/; .git/; fonts/; .next/; next/; memes/; logs/" -delete
 
 exit
 
